@@ -16,7 +16,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Command;
 
-pub const RULE_PATH: &str = "/etc/udev/rules.d/99-etol-serial.rules";
+/// Debe ir antes de `73-seat-late.rules`, que ejecuta el builtin `uaccess`.
+pub const RULE_PATH: &str = "/etc/udev/rules.d/70-etol-serial.rules";
+/// Version antigua de ETOL; se elimina al aplicar el arreglo.
+pub const LEGACY_RULE_PATH: &str = "/etc/udev/rules.d/99-etol-serial.rules";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UsbDevice {
@@ -78,7 +81,8 @@ pub fn inspect() -> UsbAccess {
         rule_present,
         rule_ok,
         devices,
-        needs_fix: !access_ok || brltty_problem,
+        // Una regla 99 antigua existe pero llega tarde: hay que migrarla.
+        needs_fix: !access_ok || brltty_problem || (rule_present && !rule_ok),
         needs_relogin,
     }
 }
@@ -200,16 +204,17 @@ fn systemctl_state(verb: &str, unit: &str) -> Option<String> {
     command_text("systemctl", &[verb, unit])
 }
 
+fn rule_text_ok(text: &str) -> bool {
+    text.contains("ttyACM") && text.contains("ttyUSB") && text.contains("uaccess")
+}
+
 fn rule_status() -> (bool, bool) {
-    match fs::read_to_string(RULE_PATH) {
-        Ok(text) => {
-            let ok = text.contains("ttyACM")
-                && text.contains("ttyUSB")
-                && text.contains("uaccess");
-            (true, ok)
-        }
-        Err(_) => (false, false),
-    }
+    // La 99 es la version antigua: existe, pero llega tarde para uaccess.
+    let new = fs::read_to_string(RULE_PATH).ok();
+    let old = fs::read_to_string(LEGACY_RULE_PATH).ok();
+    let present = new.is_some() || old.is_some();
+    let ok = new.as_deref().map(rule_text_ok).unwrap_or(false);
+    (present, ok)
 }
 
 fn devices() -> Vec<UsbDevice> {
@@ -313,11 +318,18 @@ if [ -e /usr/lib/systemd/system/brltty-udev.service ] || [ -e /lib/systemd/syste
 fi
 
 mkdir -p /etc/udev/rules.d
-cat > /etc/udev/rules.d/99-etol-serial.rules <<'EOF'
+cat > /etc/udev/rules.d/70-etol-serial.rules <<'EOF'
 # ETOL: acceso del usuario a los puertos serie USB (HF8, LEDs, Arduino...).
+# 70- debe ir antes de 73-seat-late.rules, que aplica uaccess.
 KERNEL=="ttyACM[0-9]*", SUBSYSTEM=="tty", TAG+="uaccess"
 KERNEL=="ttyUSB[0-9]*", SUBSYSTEM=="tty", TAG+="uaccess"
 EOF
+# Version antigua de ETOL: se elimina para no dejar una regla tardia.
+rm -f /etc/udev/rules.d/99-etol-serial.rules
+if ! grep -q 'uaccess' /etc/udev/rules.d/70-etol-serial.rules; then
+  echo "ERROR: no se pudo escribir la regla udev de los puertos serie." >&2
+  exit 1
+fi
 udevadm control --reload-rules
 udevadm trigger --subsystem-match=tty
 udevadm settle --timeout=5 >/dev/null 2>&1 || true
@@ -348,5 +360,7 @@ mod tests {
         assert!(FIX_SCRIPT.contains(">> /etc/group"));
         assert!(FIX_SCRIPT.contains("Postcondicion obligatoria"));
         assert!(FIX_SCRIPT.contains("no aparece en el grupo"));
+        assert!(FIX_SCRIPT.contains("/etc/udev/rules.d/70-etol-serial.rules"));
+        assert!(FIX_SCRIPT.contains("rm -f /etc/udev/rules.d/99-etol-serial.rules"));
     }
 }

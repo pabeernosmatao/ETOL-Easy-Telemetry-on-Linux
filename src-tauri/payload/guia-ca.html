@@ -240,7 +240,7 @@
               stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <span>ETOL</span>
-      <span class="badge">versió 0.5.2</span>
+      <span class="badge">versió 0.5.3</span>
     </div>
     <h1>Guia d'<span class="grad">ús</span></h1>
     <p class="lead">
@@ -301,8 +301,8 @@
   a detectar després d'un <code>rpm-ostree upgrade</code>.</p>
 
   <h3>Obrir l'AppImage</h3>
-  <pre><code>chmod +x ETOL-0.5.2-linux-x86_64-portable.AppImage
-./ETOL-0.5.2-linux-x86_64-portable.AppImage</code></pre>
+  <pre><code>chmod +x ETOL-0.5.3-linux-x86_64-portable.AppImage
+./ETOL-0.5.3-linux-x86_64-portable.AppImage</code></pre>
   <p class="small muted">La variant <strong>portable</strong> usa el WebKit del
   sistema i necessita <code>libwebkit2gtk-4.1</code> i <code>libgtk-3</code>. La
   variant <strong>full</strong> ho porta tot dins i demana glibc 2.44 o
@@ -407,6 +407,27 @@
   <p>En sortir d'ETOL (safata → Sortir, Alt+F4 o tancar la finestra si no hi ha
   safata) s'aturen els ponts, es tanquen les apps que va obrir ETOL i es
   desactiva la regla de KWin dels dashboards.</p>
+  <h3>Configuració de pantalles</h3>
+  <p>El botó <strong>Configuració de pantalles</strong> genera la línia de
+  llançament per a Steam. A més de Gamescope, resolució, freqüència i extras,
+  pots triar un wrapper de <strong>GameMode</strong>:</p>
+  <ul>
+    <li><strong>Cap</strong>: no s'afegeix cap wrapper.</li>
+    <li><strong>gamemoderun</strong>: GameMode de Feral; Fedora, Nobara,
+        Arch/CachyOS, Debian/Ubuntu i openSUSE (paquet <code>gamemode</code>).
+        És l'estàndard.</li>
+    <li><strong>game-performance</strong>: CachyOS; ve amb
+        <code>cachyos-settings</code> i canvia el perfil d'energia a rendiment
+        mentre jugues.</li>
+    <li><strong>gamerun</strong>: només si la teva distribució inclou aquesta
+        ordre (algunes configuracions de Nobara/SteamOS); comprova-ho amb
+        <code>command -v gamerun</code>.</li>
+  </ul>
+  <p>El wrapper es col·loca davant del joc, també amb Gamescope
+  (<code>gamescope … -- gamemoderun %command%</code>).</p>
+  <div class="note"><strong>Wayland + lsfg-vk:</strong> si actives Wayland i fas
+  servir lsfg-vk, utilitza Gamescope. Sense Gamescope, aquesta combinació no
+  funciona bé.</div>
 </section>
 
 <section id="instalacion">
@@ -518,6 +539,11 @@
   aquest permís la fitxa funciona en només lectura. Si el controlador no està
   carregat, la fitxa ho indica; instal·la
   <code>hid-fanatecff</code>/<code>fanatec-dkms</code> abans de fer-la servir.</p>
+  <p>A <strong>Bazzite/Fedora</strong>, si LMU es tanca en usar el volant, obre
+  <strong>Dispositius → Fanatec</strong> i prem <strong>Crea la regla
+  hidraw</strong>. ETOL crea <code>70-etol-fanatec-hidraw.rules</code> amb
+  <code>uaccess</code>; si ja existeix una regla vàlida (per exemple
+  <code>70-fanatec-hidraw.rules</code>), la detecta i no la duplica.</p>
 
   <h3>Perfils per joc</h3>
   <p>A <strong>Aplicacions → Fanatec CSL DD</strong> cada joc instal·lat té el
@@ -529,9 +555,15 @@
   <code>advanced_mode</code>. Els canvis es desen per joc a
   <code>[fanatec.profiles.&lt;joc&gt;]</code>.</p>
   <ul>
-    <li><strong>Carrega al volant</strong>: aplica el perfil ara.</li>
-    <li><strong>Copia del volant</strong>: desa els valors actuals al perfil del
-        joc.</li>
+    <li><strong>Desa el perfil</strong>: obre el diàleg per triar on desar un
+        <code>.ini</code> llegible amb els valors actuals del volant. També
+        actualitza el perfil intern del joc.</li>
+    <li><strong>Carrega el perfil</strong>: obre el diàleg per triar un
+        <code>.ini</code> desat, l'importa al perfil del joc i l'aplica al volant
+        si hi ha permís d'escriptura. Si no n'hi ha, queda desat i s'aplicarà en
+        llançar el joc.</li>
+    <li>Els dos botons són a la capçalera de cada perfil, sense desplegar els
+        ajustos.</li>
     <li>Sense perfil, els lliscadors mostren els valors actuals i l'etiqueta
         <strong>Sense perfil</strong>; el primer canvi crea un perfil complet.</li>
     <li>En llançar el joc des d'ETOL (o en aixecar el pont la vigilància
@@ -550,6 +582,11 @@
   només mostra un avís.</p>
   <p>A <strong>Dispositius</strong> el pots activar o desactivar, veure el port
   i reconfigurar-lo si canvies de USB.</p>
+  <p>En sistemes Atomic/Fedora, la regla sèrie d'ETOL és
+  <code>70-etol-serial.rules</code> (abans <code>99-</code>):
+  <code>uaccess</code> s'ha d'executar abans de
+  <code>73-seat-late.rules</code>. El botó <strong>Prepara l'accés USB</strong>
+  crea la 70 i elimina la 99 antiga.</p>
   <p>Si el pad apareix però SimHub no l'obre, prem <strong>Prepara l'accés
   USB</strong> a Dispositius: afegeix el teu usuari al grup sèrie (uucp o
   dialout), instal·la una regla udev i desactiva brltty si està instal·lat. Demana
@@ -646,6 +683,12 @@
   <h3>Els dashboards no surten damunt del joc</h3>
   <p>Aquesta funció és exclusiva de KDE Plasma (regla de KWin). A GNOME i niri
   no està disponible. A Plasma no cal gamescope: funciona amb o sense.</p>
+  <p>A <strong>Bazzite/Fedora</strong>, ETOL 0.5.3 ja busca
+  <code>qdbus-qt6</code> i la regla accepta les classes
+  <code>steam_proton</code> i <code>simhubwpf.exe</code>. Si vas crear
+  l'interceptor <code>~/.local/bin/kwriteconfig6</code> o l'enllaç
+  <code>~/.local/bin/qdbus6</code>, esborra'ls, torna a activar «Dashboards
+  sobre el joc» i obre el joc.</p>
 
   <h3>Fanatec apareix en només lectura o no deixa editar</h3>
   <p>Activa'l a Dispositius i autoritza la regla udev amb <code>pkexec</code>.
@@ -694,7 +737,7 @@
 
 <footer>
   <div class="wrap">
-    <span>ETOL · Easy Telemetry On Linux · 0.5.2 · MIT</span>
+    <span>ETOL · Easy Telemetry On Linux · 0.5.3 · MIT</span>
     <span>
       <a href="https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux">GitHub</a> ·
       <a href="https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux/blob/main/README.es.md">README</a> ·

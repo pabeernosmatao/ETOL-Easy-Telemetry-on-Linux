@@ -14,6 +14,33 @@ use std::process::Command;
 pub const RULE_ID: &str = "e701a110-0001-4000-8000-000000000001";
 const DESCRIPTION: &str = "ETOL: dashboards SimHub sobre el juego";
 const TITLE_REGEX: &str = r".*\(WPF Renderer\)$";
+/// En CachyOS/Wine la clase es `steam_proton`; en Bazzite/Bottles es
+/// `simhubwpf.exe`. Una sola regla regex cubre las dos sin detectar el WM_CLASS
+/// en tiempo de ejecucion.
+const WINDOW_CLASS_REGEX: &str = r"(?i)^(steam_proton|simhubwpf[.]exe)$";
+
+const QDBUS_NAMES: &[&str] = &["qdbus6", "qdbus-qt6", "qdbus"];
+const QDBUS_PATHS: &[&str] = &[
+    "/usr/bin/qdbus6",
+    "/usr/bin/qdbus-qt6",
+    "/usr/lib64/qt6/bin/qdbus",
+    "/usr/lib/qt6/bin/qdbus",
+    "/usr/bin/qdbus",
+];
+const KWRITE_NAMES: &[&str] = &["kwriteconfig6", "kwriteconfig5"];
+const KWRITE_PATHS: &[&str] = &[
+    "/usr/bin/kwriteconfig6",
+    "/usr/bin/kwriteconfig5",
+    "/usr/lib64/qt6/bin/kwriteconfig",
+    "/usr/lib/qt6/bin/kwriteconfig",
+];
+const KREAD_NAMES: &[&str] = &["kreadconfig6", "kreadconfig5"];
+const KREAD_PATHS: &[&str] = &[
+    "/usr/bin/kreadconfig6",
+    "/usr/bin/kreadconfig5",
+    "/usr/lib64/qt6/bin/kreadconfig",
+    "/usr/lib/qt6/bin/kreadconfig",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -36,12 +63,19 @@ fn which(name: &str) -> Option<String> {
     None
 }
 
-fn find_tool(names: &[&str]) -> Option<String> {
+fn find_tool(names: &[&str], absolute: &[&str]) -> Option<String> {
+    // Preferir el binario del sistema: en ~/.local/bin puede haber wrappers
+    // (por ejemplo el interceptor de Bazzite) que cambien la clase escrita.
+    for path in absolute {
+        if std::path::Path::new(path).is_file() {
+            return Some((*path).to_string());
+        }
+    }
     names.iter().find_map(|name| which(name))
 }
 
 fn kwrite(group: &str, key: &str, value: &str) -> Result<()> {
-    let tool = find_tool(&["kwriteconfig6", "kwriteconfig5"])
+    let tool = find_tool(KWRITE_NAMES, KWRITE_PATHS)
         .context("no se encontro kwriteconfig6/kwriteconfig5")?;
     let output = Command::new(tool)
         .args([
@@ -65,7 +99,7 @@ fn kwrite(group: &str, key: &str, value: &str) -> Result<()> {
 }
 
 fn kread(group: &str, key: &str) -> Option<String> {
-    let tool = find_tool(&["kreadconfig6", "kreadconfig5"])?;
+    let tool = find_tool(KREAD_NAMES, KREAD_PATHS)?;
     let output = Command::new(tool)
         .args(["--file", "kwinrulesrc", "--group", group, "--key", key])
         .output()
@@ -79,7 +113,7 @@ fn kread(group: &str, key: &str) -> Option<String> {
 
 /// Hay una sesion KWin viva a la que pedirle la recarga.
 pub fn available() -> bool {
-    let Some(tool) = find_tool(&["qdbus6", "qdbus"]) else {
+    let Some(tool) = find_tool(QDBUS_NAMES, QDBUS_PATHS) else {
         return false;
     };
     Command::new(tool)
@@ -90,7 +124,8 @@ pub fn available() -> bool {
 }
 
 fn reconfigure() -> Result<()> {
-    let tool = find_tool(&["qdbus6", "qdbus"]).context("no se encontro qdbus6/qdbus")?;
+    let tool = find_tool(QDBUS_NAMES, QDBUS_PATHS)
+        .context("no se encontro qdbus6/qdbus-qt6/qdbus")?;
     let output = Command::new(tool)
         .args(["org.kde.KWin", "/KWin", "reconfigure"])
         .output()
@@ -130,8 +165,9 @@ pub fn ensure_rule() -> Result<()> {
     kwrite(RULE_ID, "layerrule", "2")?;
     kwrite(RULE_ID, "title", TITLE_REGEX)?;
     kwrite(RULE_ID, "titlematch", "3")?;
-    kwrite(RULE_ID, "wmclass", "steam_proton")?;
-    kwrite(RULE_ID, "wmclassmatch", "1")?;
+    kwrite(RULE_ID, "wmclass", WINDOW_CLASS_REGEX)?;
+    kwrite(RULE_ID, "wmclassmatch", "3")?;
+    kwrite(RULE_ID, "wmclasscomplete", "false")?;
     if kread(RULE_ID, "enabled").is_none() {
         kwrite(RULE_ID, "enabled", "false")?;
     }
@@ -173,5 +209,40 @@ pub fn status() -> Status {
     match kread(RULE_ID, "enabled").as_deref() {
         Some("false") => Status::Disabled,
         _ => Status::Enabled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_tool_prefers_an_absolute_path() {
+        let dir = std::env::temp_dir().join(format!("etol-kwin-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("kwriteconfig6");
+        std::fs::write(&tool, b"#!/bin/sh\n").unwrap();
+        let path = tool.to_string_lossy().to_string();
+        let found = find_tool(&["no-existe-xyz"], &[&path]);
+        assert_eq!(found.as_deref(), Some(path.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Prueba manual en una sesion KWin real. No activa la regla; solo
+    /// reescribe sus valores como hace ETOL al usarla.
+    #[test]
+    #[ignore]
+    fn writes_the_window_rule() {
+        if !available() {
+            eprintln!("sin KWin; se omite");
+            return;
+        }
+        ensure_rule().unwrap();
+        assert_eq!(
+            kread(RULE_ID, "wmclass").as_deref(),
+            Some(WINDOW_CLASS_REGEX)
+        );
+        assert_eq!(kread(RULE_ID, "wmclassmatch").as_deref(), Some("3"));
+        assert_eq!(kread(RULE_ID, "wmclasscomplete").as_deref(), Some("false"));
     }
 }

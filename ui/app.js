@@ -434,6 +434,14 @@ function renderGames(snapshot) {
               <dt>Puerto</dt>
               <dd class="${portClass}" title="${game.port} ${portText}">${game.port}<br><span class="quiet">${portText}</span></dd>
             </div>`);
+      } else {
+        // Los juegos nativos no tienen puerto UDP. Se mantiene la columna
+        // para que la caja tenga el mismo tamano que en el resto de fichas.
+        metas.push(`
+            <div>
+              <dt>Puerto</dt>
+              <dd class="quiet" title="Sin puerto UDP">—<br><span class="quiet">no aplica</span></dd>
+            </div>`);
       }
       if (native) {
         if (game.plugin_ok === true || game.plugin_ok === false) {
@@ -1135,6 +1143,20 @@ function renderFanatecStatus(fan, enabled) {
   const box = $("#fanatec");
   if (!box) return;
 
+  const system = state.config?.system ?? {};
+  const atomic =
+    system.kind === "atomic" ||
+    system.distro === "bazzite" ||
+    system.distro === "fedora";
+  const hidrawButton = $("#btn-fanatec-hidraw");
+  const hidrawHelp = $("#fanatec-hidraw-help");
+  if (hidrawButton) {
+    hidrawButton.hidden = !atomic || Boolean(fan.hidraw_rule_ok);
+  }
+  if (hidrawHelp) {
+    hidrawHelp.hidden = !atomic || Boolean(fan.hidraw_rule_ok);
+  }
+
   const present = Boolean(fan.present);
   const ready = present && Boolean(fan.tuning);
   const tag = $("#fanatec-tag");
@@ -1199,6 +1221,17 @@ function renderFanatecStatus(fan, enabled) {
       fan.writable ? t("Lectura y escritura") : t("Solo lectura"),
     ),
   );
+  if (atomic) {
+    rows.push(
+      fanatecRow(
+        Boolean(fan.hidraw_rule_ok),
+        t("Regla hidraw"),
+        fan.hidraw_rule_ok
+          ? `${t("instalada")}${fan.hidraw_rule_path ? ` · ${base(fan.hidraw_rule_path)}` : ""}`
+          : t("falta (LMU puede cerrarse)"),
+      ),
+    );
+  }
   if (fan.detail) {
     rows.push(fanatecRow(false, t("Estado"), t(fan.detail)));
   }
@@ -1246,7 +1279,6 @@ function fanatecGameSection(fan, game, writable) {
       ? t("Perfil")
       : t("Sin perfil");
   const tagClass = running || hasProfile ? "ok" : "";
-  const canApply = writable && hasProfile;
   const id = esc(game.id);
   const controls = (fan.settings ?? [])
     .map((setting) =>
@@ -1261,19 +1293,21 @@ function fanatecGameSection(fan, game, writable) {
   return `<details class="fanatec-game" data-fanatec-game="${id}">
     <summary class="fanatec-game-head">
       <span class="fanatec-game-name">${esc(game.name)}</span>
+      <span class="fanatec-game-head-actions">
+        <button type="button" class="btn ghost fanatec-head-btn" data-fanatec-save-file="${id}"
+          title="Guardar los ajustes actuales del volante en un archivo">
+          ${esc(t("Guardar perfil"))}
+        </button>
+        <button type="button" class="btn ghost fanatec-head-btn" data-fanatec-load-file="${id}"
+          title="Cargar un perfil guardado desde un archivo">
+          ${esc(t("Cargar perfil"))}
+        </button>
+      </span>
       <span class="tag ${tagClass}">${esc(tagText)}</span>
       <span class="chevron" aria-hidden="true">›</span>
     </summary>
     <div class="fanatec-game-body">
       <div class="settings-grid">${controls}</div>
-      <div class="fanatec-game-actions">
-        <button class="btn" data-fanatec-apply="${id}"${canApply ? "" : " disabled"}>
-          <span class="icon">⬇</span> ${esc(t("Cargar en el volante"))}
-        </button>
-        <button class="btn ghost" data-fanatec-copy="${id}">
-          <span class="icon">⧉</span> ${esc(t("Copiar del volante"))}
-        </button>
-      </div>
     </div>
   </details>`;
 }
@@ -1418,40 +1452,85 @@ function bindFanatecControls() {
     }
   });
 
+  // Los botones de la cabecera viven dentro del <summary>. El clic debe
+  // ejecutar la accion sin abrir ni cerrar los ajustes.
+  box.addEventListener(
+    "click",
+    (event) => {
+      const action = event.target.closest(
+        "[data-fanatec-save-file], [data-fanatec-load-file]",
+      );
+      if (action && action.closest("summary")) event.preventDefault();
+    },
+    true,
+  );
+
   box.addEventListener("click", async (event) => {
-    const apply = event.target.closest("[data-fanatec-apply]");
-    if (apply) {
-      apply.disabled = true;
+    const save = event.target.closest("[data-fanatec-save-file]");
+    const load = event.target.closest("[data-fanatec-load-file]");
+    if (save || load) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+
+    if (save) {
+      save.disabled = true;
       try {
-        const applied = await call("apply_fanatec_profile", {
-          game: apply.dataset.fanatecApply,
+        const result = await call("save_fanatec_profile_file", {
+          game: save.dataset.fanatecSaveFile,
         });
-        toast(
-          applied > 0
-            ? tf("{0} ajustes cargados en el volante", applied)
-            : t("No hay perfil guardado para este juego."),
-          "ok",
-        );
+        if (!result) {
+          toast(t("Guardado cancelado"));
+          return;
+        }
+        toast(tf("Perfil guardado en {0}", result.path), "ok");
         await refreshStatus(true);
       } catch (error) {
         fail(error);
-        apply.disabled = false;
+      } finally {
+        save.disabled = false;
       }
       return;
     }
 
-    const copy = event.target.closest("[data-fanatec-copy]");
-    if (copy) {
-      copy.disabled = true;
+    if (load) {
+      load.disabled = true;
       try {
-        await call("copy_fanatec_profile", {
-          game: copy.dataset.fanatecCopy,
+        const result = await call("load_fanatec_profile_file", {
+          game: load.dataset.fanatecLoadFile,
         });
-        toast(t("Perfil copiado del volante"), "ok");
+        if (!result) {
+          toast(t("Carga cancelada"));
+          return;
+        }
+        if (result.apply_error) {
+          toast(
+            tf(
+              "Perfil cargado desde {0}; no se pudo aplicar: {1}",
+              base(result.path),
+              result.apply_error,
+            ),
+            "error",
+          );
+        } else if (result.applied > 0) {
+          toast(
+            tf("Perfil cargado y aplicado ({0} ajustes)", result.applied),
+            "ok",
+          );
+        } else {
+          toast(
+            tf(
+              "Perfil cargado ({0} ajustes); se aplicará al lanzar el juego",
+              result.settings,
+            ),
+            "ok",
+          );
+        }
         await refreshStatus(true);
       } catch (error) {
         fail(error);
-        copy.disabled = false;
+      } finally {
+        load.disabled = false;
       }
     }
   });
@@ -2801,6 +2880,23 @@ const fanatecAccess = $("#btn-fanatec-access");
 if (fanatecAccess) {
   fanatecAccess.addEventListener("click", () => fanatecAccessDialog());
 }
+
+const fanatecHidraw = $("#btn-fanatec-hidraw");
+if (fanatecHidraw) {
+  fanatecHidraw.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    busy(button, true);
+    try {
+      await call("fix_fanatec_hidraw");
+      toast(t("Regla hidraw de Fanatec instalada"), "ok");
+      await refreshStatus(true);
+    } catch (error) {
+      fail(error);
+    } finally {
+      busy(button, false);
+    }
+  });
+}
 bindFanatecControls();
 
 $("#btn-detect").addEventListener("click", (event) => detectAll(event.currentTarget));
@@ -3124,10 +3220,32 @@ const GAMESCOPE_EXTRAS = [
 ];
 const GAMESCOPE_EXTRA_IDS = new Set(GAMESCOPE_EXTRAS.map((extra) => extra.id));
 
+/** Wrappers de rendimiento que se pueden anteponer al juego. */
+const GAMEMODE_WRAPPERS = {
+  none: {
+    command: "",
+    note: "No se añade ningún wrapper de rendimiento.",
+  },
+  gamemoderun: {
+    command: "gamemoderun",
+    note: "GameMode de Feral: Fedora, Nobara, Arch/CachyOS, Debian/Ubuntu y openSUSE (paquete gamemode). Es el estándar.",
+  },
+  "game-performance": {
+    command: "game-performance",
+    note: "CachyOS: viene con cachyos-settings y cambia el perfil de energía a rendimiento mientras juegas.",
+  },
+  gamerun: {
+    command: "gamerun",
+    note: "Solo si tu distribución incluye el comando gamerun (algunas configuraciones de Nobara/SteamOS). Comprueba con: command -v gamerun",
+  },
+};
+const GAMEMODE_IDS = new Set(Object.keys(GAMEMODE_WRAPPERS));
+
 let displayMode = "gamescope";
 let displayScreens = "1";
 let displayResolution = "1440p";
 let displayRefresh = "144";
+let displayGamemode = "none";
 let displayExtras = new Set();
 try {
   const savedMode = localStorage.getItem("etol.display.mode");
@@ -3138,6 +3256,8 @@ try {
   if (DISPLAY_RESOLUTIONS[savedRes]) displayResolution = savedRes;
   const savedRefresh = localStorage.getItem("etol.display.refresh");
   if (DISPLAY_REFRESH_RATES.includes(savedRefresh)) displayRefresh = savedRefresh;
+  const savedGamemode = localStorage.getItem("etol.display.gamemode");
+  if (GAMEMODE_IDS.has(savedGamemode)) displayGamemode = savedGamemode;
   if (!savedScreens) {
     const oldPreset = localStorage.getItem("etol.gamescope");
     if (oldPreset === "7680x1440") displayScreens = "3";
@@ -3182,14 +3302,26 @@ function displayExtrasChosen() {
   );
 }
 
+function displayWrapper() {
+  return GAMEMODE_WRAPPERS[displayGamemode]?.command ?? "";
+}
+
+function gamemodeNote() {
+  return t(
+    GAMEMODE_WRAPPERS[displayGamemode]?.note ?? GAMEMODE_WRAPPERS.none.note
+  );
+}
+
 function displayCommand() {
   const envs = displayExtrasChosen().map((extra) => extra.env).filter(Boolean);
   // Extras que tienen equivalente fuera de gamescope (MangoHud: MANGOHUD=1).
   const nativeEnvs = displayExtrasChosen()
     .map((extra) => extra.nativeEnv)
     .filter(Boolean);
+  const wrapper = displayWrapper();
+  const tail = wrapper ? [wrapper, "%command%"] : ["%command%"];
   if (displayMode === "native") {
-    return [...envs, ...nativeEnvs, "%command%"].join(" ");
+    return [...envs, ...nativeEnvs, ...tail].join(" ");
   }
   const flags = displayExtrasChosen().map((extra) => extra.flag).filter(Boolean);
   const width = displayWidth();
@@ -3203,7 +3335,7 @@ function displayCommand() {
     `-r ${displayRefresh}`,
     "-b",
   ];
-  return [...envs, ...base, ...flags, "--", "%command%"].join(" ");
+  return [...envs, ...base, ...flags, "--", ...tail].join(" ");
 }
 
 function displayNote() {
@@ -3237,6 +3369,11 @@ function renderDisplayConfig() {
   document.querySelectorAll("#display-refresh [data-refresh]").forEach((button) => {
     button.classList.toggle("active", button.dataset.refresh === displayRefresh);
   });
+  document.querySelectorAll("#display-gamemode [data-gamemode]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.gamemode === displayGamemode);
+  });
+  const gamemodeNoteNode = $("#gamemode-note");
+  if (gamemodeNoteNode) gamemodeNoteNode.textContent = gamemodeNote();
   document.querySelectorAll("#display-config input[data-extra]").forEach((input) => {
     const itmDisabled = input.dataset.extra === "itm" && !displayExtras.has("hdr");
     input.checked = displayExtras.has(input.dataset.extra) && !itmDisabled;
@@ -3255,6 +3392,7 @@ function saveDisplayConfig() {
     localStorage.setItem("etol.display.screens", displayScreens);
     localStorage.setItem("etol.display.resolution", displayResolution);
     localStorage.setItem("etol.display.refresh", displayRefresh);
+    localStorage.setItem("etol.display.gamemode", displayGamemode);
     localStorage.setItem("etol.display.extras", JSON.stringify([...displayExtras]));
   } catch (_) {
     // sin almacenamiento local: vale para esta sesión
@@ -3316,6 +3454,14 @@ $("#display-refresh").addEventListener("click", (event) => {
   renderDisplayConfig();
 });
 
+$("#display-gamemode").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-gamemode]");
+  if (!button) return;
+  displayGamemode = button.dataset.gamemode;
+  saveDisplayConfig();
+  renderDisplayConfig();
+});
+
 $("#btn-display-config").addEventListener("click", () => {
   renderDisplayConfig();
   const dialog = $("#display-config");
@@ -3354,6 +3500,7 @@ $("#display-reset").addEventListener("click", () => {
   displayScreens = "1";
   displayResolution = "1440p";
   displayRefresh = "144";
+  displayGamemode = "none";
   displayExtras = new Set(DEFAULT_DISPLAY_EXTRAS);
   saveDisplayConfig();
   renderDisplayConfig();
@@ -3371,9 +3518,9 @@ $("#btn-copy-display").addEventListener("click", async () => {
 /* ------------------------------------------- estado de las fichas de apps */
 
 const APP_DETAILS = [
+  { id: "fanatec-config-details", key: "etol.apps.fanatec.open" },
   { id: "ffbhub-details", key: "etol.apps.ffbhub.open" },
   { id: "dcpedals-details", key: "etol.apps.dcpedals.open" },
-  { id: "fanatec-config-details", key: "etol.apps.fanatec.open" },
 ];
 
 /**

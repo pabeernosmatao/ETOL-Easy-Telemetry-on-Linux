@@ -1,6 +1,6 @@
 # ETOL · Guía de uso
 
-[English](GUIDE.md) · **Español** · Versión 0.5.2
+[English](GUIDE.md) · **Español** · Versión 0.5.3
 
 Todo lo que hace ETOL, cómo preparar SimHub y CrewChief desde cero y cómo
 sacarle partido a cada simulador.
@@ -66,8 +66,8 @@ puedes ver el resultado y volver a detectarlo después de un `rpm-ostree upgrade
 ### Abrir el AppImage
 
 ```bash
-chmod +x ETOL-0.5.2-linux-x86_64-portable.AppImage
-./ETOL-0.5.2-linux-x86_64-portable.AppImage
+chmod +x ETOL-0.5.3-linux-x86_64-portable.AppImage
+./ETOL-0.5.3-linux-x86_64-portable.AppImage
 ```
 
 La variante **portable** usa el WebKit del sistema y necesita
@@ -158,6 +158,26 @@ cerrar la ventana sigue en segundo plano.
 Al salir de ETOL se paran los puentes, se cierran las apps que abrió y se
 desactiva la regla de KWin de los dashboards.
 
+### Configuración de pantallas
+
+El botón **Configuración de pantallas** genera la línea de lanzamiento para
+Steam. Además de Gamescope, resolución, frecuencia y extras, puedes elegir un
+wrapper de **GameMode**:
+
+- **Ninguno**: no se añade ningún wrapper.
+- **gamemoderun**: GameMode de Feral; Fedora, Nobara, Arch/CachyOS,
+  Debian/Ubuntu y openSUSE (paquete `gamemode`). Es el estándar.
+- **game-performance**: CachyOS; viene con `cachyos-settings` y cambia el
+  perfil de energía a rendimiento mientras juegas.
+- **gamerun**: solo si tu distribución incluye ese comando (algunas
+  configuraciones de Nobara/SteamOS); compruébalo con `command -v gamerun`.
+
+El wrapper se coloca delante del juego, también con Gamescope
+(`gamescope … -- gamemoderun %command%`).
+
+**Wayland + lsfg-vk**: si activas Wayland y usas lsfg-vk, utiliza Gamescope.
+Sin Gamescope, esa combinación no funciona bien.
+
 ---
 
 ## 5. Bottles, SimHub y CrewChief desde cero
@@ -236,6 +256,11 @@ escritura sobre los ajustes del driver. Sin ese permiso la ficha funciona en
 solo lectura. Si el driver no está cargado, la ficha lo indica; instala
 `hid-fanatecff`/`fanatec-dkms` antes de usarla.
 
+En **Bazzite/Fedora**, si LMU se cierra al usar el volante, abre
+**Dispositivos → Fanatec** y pulsa **Crear regla hidraw**. ETOL crea
+`70-etol-fanatec-hidraw.rules` con `uaccess`; si ya existe una regla válida
+(por ejemplo `70-fanatec-hidraw.rules`), la detecta y no la duplica.
+
 ### Perfiles por juego
 
 En **Aplicaciones → Fanatec CSL DD** cada juego instalado tiene su propio
@@ -244,8 +269,14 @@ desplegable con los ajustes del SET activo: `SEN`, `FF`, `FEI`, `FOR`, `SPR`,
 `DRI` y `advanced_mode`. Los cambios se guardan por juego en
 `[fanatec.profiles.<juego>]`.
 
-- **Cargar en el volante**: aplica el perfil ahora.
-- **Copiar del volante**: guarda los valores actuales en el perfil del juego.
+- **Guardar perfil**: abre el diálogo para elegir dónde guardar un `.ini`
+  legible con los valores actuales del volante. También actualiza el perfil
+  interno del juego.
+- **Cargar perfil**: abre el diálogo para elegir un `.ini` guardado, lo importa
+  en el perfil del juego y lo aplica al volante si hay permiso de escritura. Si
+  no lo hay, queda guardado y se aplicará al lanzar el juego.
+- Los dos botones están en la cabecera de cada perfil, sin necesidad de
+  desplegar los ajustes.
 - Sin perfil, los deslizables muestran los valores actuales y la etiqueta **Sin
   perfil**; el primer cambio crea un perfil completo.
 - Al lanzar el juego desde ETOL (o al levantar el puente la vigilancia
@@ -263,6 +294,10 @@ dentro de la botella y escribe las claves que necesita SimHub. Sin él ETOL
 funciona igual y el diagnóstico solo muestra un aviso.
 
 En **Dispositivos** puedes activarlo, ver el puerto y reconfigurarlo.
+
+En sistemas Atomic/Fedora, la regla serie de ETOL es `70-etol-serial.rules`
+(antes `99-`): `uaccess` debe ejecutarse antes de `73-seat-late.rules`. El botón
+**Preparar acceso USB** crea la 70 y elimina la 99 antigua.
 
 ---
 
@@ -342,6 +377,11 @@ activarlo para que la entrada apunte a la ruta nueva. El fichero es
 
 **Los dashboards no salen encima del juego.** Es exclusivo de KDE Plasma (regla
 de KWin). En Plasma no hace falta gamescope.
+
+En **Bazzite/Fedora**, ETOL 0.5.3 ya busca `qdbus-qt6` y la regla acepta las
+clases `steam_proton` y `simhubwpf.exe`. Si creaste el interceptor
+`~/.local/bin/kwriteconfig6` o el enlace `~/.local/bin/qdbus6`, bórralos, vuelve
+a activar «Dashboards sobre el juego» y abre el juego.
 
 **Fanatec aparece en solo lectura o no deja editar.** Actívalo en Dispositivos
 y autoriza la regla udev con `pkexec`. Si el driver `hid-fanatecff`/`fanatec-dkms`

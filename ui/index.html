@@ -65,22 +65,6 @@
             <div class="rows" id="apps"></div>
             <div class="paths" id="apps-paths"></div>
           </section>
-          <details class="card collapsible card-details app-details ffbhub-panel" id="ffbhub-details">
-            <summary class="panel-head">
-              <h2>FFB-HUB</h2>
-              <span class="tag">LMU / RaceRoom</span>
-              <span class="chevron" aria-hidden="true">›</span>
-            </summary>
-            <div id="ffbhub-card"></div>
-          </details>
-          <details class="card collapsible card-details app-details dcpedals-panel" id="dcpedals-details">
-            <summary class="panel-head">
-              <h2>DC Pedals</h2>
-              <span class="tag">DC2 / DC3</span>
-              <span class="chevron" aria-hidden="true">›</span>
-            </summary>
-            <div id="dcpedals-card"></div>
-          </details>
           <details class="card collapsible card-details app-details fanatec-panel" id="fanatec-config-details">
             <summary class="panel-head">
               <h2>Fanatec CSL DD</h2>
@@ -97,6 +81,22 @@
                 <span class="icon">↻</span> Actualizar
               </button>
             </div>
+          </details>
+          <details class="card collapsible card-details app-details ffbhub-panel" id="ffbhub-details">
+            <summary class="panel-head">
+              <h2>FFB-HUB</h2>
+              <span class="tag">LMU / RaceRoom</span>
+              <span class="chevron" aria-hidden="true">›</span>
+            </summary>
+            <div id="ffbhub-card"></div>
+          </details>
+          <details class="card collapsible card-details app-details dcpedals-panel" id="dcpedals-details">
+            <summary class="panel-head">
+              <h2>DC Pedals</h2>
+              <span class="tag">DC2 / DC3</span>
+              <span class="chevron" aria-hidden="true">›</span>
+            </summary>
+            <div id="dcpedals-card"></div>
           </details>
         </section>
 
@@ -147,6 +147,15 @@
             </summary>
             <div class="rows" id="fanatec"></div>
             <p class="option-help">Los ajustes están en Aplicaciones → Fanatec CSL DD.</p>
+            <p class="option-help" id="fanatec-hidraw-help" hidden>
+              En Bazzite/Fedora, Proton/LMU necesita acceso al hidraw del Fanatec.
+              Sin esta regla el juego puede cerrarse.
+            </p>
+            <div class="panel-actions">
+              <button class="btn" id="btn-fanatec-hidraw" hidden>
+                <span class="icon">⚡</span> Crear regla hidraw
+              </button>
+            </div>
           </details>
 
           <details class="card collapsible card-details" id="hf8-details">
@@ -394,6 +403,16 @@
             <button class="seg" data-refresh="240">240 Hz</button>
           </div>
         </div>
+        <div class="display-row">
+          <span class="display-label">GameMode</span>
+          <div class="segmented" id="display-gamemode">
+            <button class="seg active" data-gamemode="none">Ninguno</button>
+            <button class="seg" data-gamemode="gamemoderun">gamemoderun</button>
+            <button class="seg" data-gamemode="game-performance">game-performance</button>
+            <button class="seg" data-gamemode="gamerun">gamerun</button>
+          </div>
+        </div>
+        <p class="display-note gamemode-note" id="gamemode-note"></p>
         <p class="display-note" id="display-note" data-no-i18n></p>
         <pre class="games-tip-code" id="display-command"></pre>
         <div class="display-actions">
@@ -409,7 +428,8 @@
               <label class="extras-option">
                 <input type="checkbox" data-extra="wayland" />
                 <span><strong>Wayland</strong>
-                  <small>Wayland nativo en Proton y en juegos SDL (<code>PROTON_ENABLE_WAYLAND=1</code>, <code>SDL_VIDEODRIVER=wayland</code>).</small></span>
+                  <small>Wayland nativo en Proton y en juegos SDL (<code>PROTON_ENABLE_WAYLAND=1</code>, <code>SDL_VIDEODRIVER=wayland</code>).</small>
+                  <small class="extras-warn">Con lsfg-vk, activa Gamescope: sin Gamescope, Wayland + lsfg-vk no funciona bien.</small></span>
               </label>
               <label class="extras-option">
                 <input type="checkbox" data-extra="hdr" />

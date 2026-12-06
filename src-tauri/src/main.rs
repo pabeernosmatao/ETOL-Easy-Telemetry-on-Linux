@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use ksni::blocking::TrayMethods;
 use tauri::Manager;
+use tauri_plugin_dialog::DialogExt;
 use etol::autostart;
 use etol::config::{self, Config};
 use etol::daemon::{self, Action};
@@ -790,6 +791,12 @@ async fn fix_fanatec_access() -> Result<String, String> {
     .await
 }
 
+/// Crea la regla udev que da acceso al hidraw del Fanatec (Bazzite/Fedora).
+#[tauri::command]
+async fn fix_fanatec_hidraw() -> Result<String, String> {
+    blocking(etol::fanatec::fix_hidraw).await
+}
+
 #[tauri::command]
 async fn set_fanatec_profile(game: String, key: String, value: i64) -> Result<(), String> {
     blocking(move || {
@@ -823,6 +830,138 @@ async fn apply_fanatec_profile(game: String) -> Result<usize, String> {
     blocking(move || {
         let cfg = Config::load()?;
         etol::fanatec::apply_profile(&cfg, &game)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct FanatecFileSaved {
+    path: String,
+    game: String,
+    name: String,
+    settings: usize,
+}
+
+#[derive(Serialize)]
+struct FanatecFileLoaded {
+    path: String,
+    settings: usize,
+    applied: usize,
+    source_game: Option<String>,
+    source_name: Option<String>,
+    apply_error: Option<String>,
+}
+
+/// Guarda el perfil actual del juego en un `.ini` elegido por el usuario.
+#[tauri::command]
+async fn save_fanatec_profile_file(
+    app: tauri::AppHandle,
+    game: String,
+) -> Result<Option<FanatecFileSaved>, String> {
+    blocking(move || {
+        let mut cfg = Config::load()?;
+        if !cfg.apps.fanatec_enabled {
+            bail!("Fanatec esta desactivado; activalo en Dispositivos");
+        }
+        let def = etol::detect::game_def(&game)
+            .with_context(|| format!("juego desconocido: {game}"))?;
+        let name = def.name.to_string();
+
+        let Some(file) = app
+            .dialog()
+            .file()
+            .set_title("Guardar perfil Fanatec")
+            .set_file_name(format!("etol-fanatec-{game}.ini"))
+            .add_filter("Perfil Fanatec", &["ini", "txt"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let mut path = file
+            .into_path()
+            .map_err(|error| anyhow!("ruta no valida: {error}"))?;
+        if path.extension().is_none() {
+            path = path.with_extension("ini");
+        }
+
+        // El volante es la fuente de verdad: se copia al elegir el destino.
+        etol::fanatec::copy_profile(&mut cfg, &game)?;
+        cfg.save()?;
+        let (content, settings) = etol::fanatec::profile_file(&cfg, &game)?;
+        std::fs::write(&path, content.as_bytes())
+            .with_context(|| format!("no se pudo escribir {}", path.display()))?;
+        let written = std::fs::read_to_string(&path)
+            .with_context(|| format!("no se pudo leer {}", path.display()))?;
+        if written != content {
+            bail!("el archivo se escribio incompleto: {}", path.display());
+        }
+        logs::info(
+            "fanatec",
+            format!("perfil {} guardado en {}", game, path.display()),
+        );
+        Ok(Some(FanatecFileSaved {
+            path: path.display().to_string(),
+            game,
+            name,
+            settings,
+        }))
+    })
+    .await
+}
+
+/// Carga un `.ini` elegido por el usuario en el perfil del juego y, si se
+/// puede, lo aplica al volante.
+#[tauri::command]
+async fn load_fanatec_profile_file(
+    app: tauri::AppHandle,
+    game: String,
+) -> Result<Option<FanatecFileLoaded>, String> {
+    blocking(move || {
+        let mut cfg = Config::load()?;
+        etol::detect::game_def(&game)
+            .with_context(|| format!("juego desconocido: {game}"))?;
+
+        let Some(file) = app
+            .dialog()
+            .file()
+            .set_title("Cargar perfil Fanatec")
+            .add_filter("Perfil Fanatec", &["ini", "txt"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file
+            .into_path()
+            .map_err(|error| anyhow!("ruta no valida: {error}"))?;
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("no se pudo leer {}", path.display()))?;
+        let (settings, meta) = etol::fanatec::parse_profile_file(&text)?;
+        let count = settings.len();
+        etol::fanatec::import_profile(&mut cfg, &game, settings)?;
+        cfg.save()?;
+
+        let (applied, apply_error) = match etol::fanatec::apply_profile(&cfg, &game) {
+            Ok(applied) => (applied, None),
+            Err(error) => (0, Some(format!("{error:#}"))),
+        };
+        logs::info(
+            "fanatec",
+            format!(
+                "perfil {} cargado desde {} ({} ajustes, {} aplicados)",
+                game,
+                path.display(),
+                count,
+                applied
+            ),
+        );
+        Ok(Some(FanatecFileLoaded {
+            path: path.display().to_string(),
+            settings: count,
+            applied,
+            source_game: meta.game,
+            source_name: meta.name,
+            apply_error,
+        }))
     })
     .await
 }
@@ -2009,6 +2148,7 @@ fn main() {
     // en la bandeja, sin abrir la ventana encima de lo que estes haciendo.
     let start_hidden = std::env::args().any(|arg| arg == "--autostart");
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let info = payload::ensure();
             if info.ok {
@@ -2102,9 +2242,12 @@ fn main() {
             fix_dcpedals_access,
             set_fanatec_setting,
             fix_fanatec_access,
+            fix_fanatec_hidraw,
             set_fanatec_profile,
             copy_fanatec_profile,
             apply_fanatec_profile,
+            save_fanatec_profile_file,
+            load_fanatec_profile_file,
             env_preview,
             open_path,
             open_guide,

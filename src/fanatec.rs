@@ -16,6 +16,9 @@ pub const VENDOR_ID: u32 = 0x0eb7;
 const TUNING_DIR: &str = "/sys/class/ftec_tuning";
 const DRIVER_DIR: &str = "/sys/bus/hid/drivers/fanatec";
 const RULE_PATH: &str = "/etc/udev/rules.d/70-etol-fanatec.rules";
+/// En Bazzite/Fedora, Proton/LMU necesita acceso al hidraw del Fanatec.
+/// Debe ir antes de `73-seat-late.rules`, que aplica `uaccess`.
+pub const HIDRAW_RULE_PATH: &str = "/etc/udev/rules.d/70-etol-fanatec-hidraw.rules";
 /// Atributos editables; `RESET` y `SLOT` quedan fuera.
 const EDITABLE: &str = "SEN FF FEI FOR SPR DPR NDP NFR NIN INT FFS FUL SHO BLI brF ACP DRI advanced_mode";
 
@@ -41,6 +44,10 @@ pub struct Fanatec {
     pub range: Option<i64>,
     pub firmware: Option<String>,
     pub wheel_id: Option<String>,
+    /// Hay una regla udev `uaccess` para el hidraw de Fanatec.
+    pub hidraw_rule_ok: bool,
+    /// Ruta de la regla hidraw valida encontrada.
+    pub hidraw_rule_path: Option<String>,
     /// Perfiles por juego cargados desde la configuracion.
     pub profiles: BTreeMap<String, BTreeMap<String, i64>>,
     pub settings: Vec<Setting>,
@@ -141,6 +148,7 @@ pub fn inspect() -> Fanatec {
         .as_ref()
         .and_then(|wheel| wheel.pid)
         .and_then(model_for_pid);
+    let (hidraw_rule_ok, hidraw_rule_path) = hidraw_rule_status();
 
     let detail = if !present {
         Some("Conecta la base Fanatec por USB.".to_string())
@@ -167,6 +175,8 @@ pub fn inspect() -> Fanatec {
         range,
         firmware,
         wheel_id,
+        hidraw_rule_ok,
+        hidraw_rule_path,
         profiles: BTreeMap::new(),
         settings,
         detail,
@@ -216,6 +226,135 @@ pub fn copy_profile(cfg: &mut Config, game: &str) -> Result<()> {
         bail!("no se pudieron leer los ajustes del volante");
     }
     cfg.fanatec.profiles.insert(game.to_string(), values);
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ProfileFileMeta {
+    pub game: Option<String>,
+    pub name: Option<String>,
+}
+
+/// Serializa el perfil de un juego a un INI legible.
+///
+/// Devuelve el contenido y cuantos ajustes incluye. El formato lleva una
+/// cabecera con el juego y una seccion `[settings]` con `CLAVE=valor`.
+pub fn profile_file(cfg: &Config, game: &str) -> Result<(String, usize)> {
+    let profile = cfg
+        .fanatec
+        .profiles
+        .get(game)
+        .with_context(|| format!("no hay perfil guardado para {game}"))?;
+    if profile.is_empty() {
+        bail!("el perfil de {game} esta vacio");
+    }
+
+    let name = crate::detect::game_def(game)
+        .map(|def| def.name)
+        .unwrap_or(game);
+    let mut out = String::new();
+    out.push_str("# ETOL Fanatec profile\n");
+    out.push_str(&format!("# version={}\n", env!("CARGO_PKG_VERSION")));
+    out.push_str("[profile]\n");
+    out.push_str(&format!("game={game}\n"));
+    out.push_str(&format!("name={name}\n"));
+    out.push_str("[settings]\n");
+
+    let mut count = 0;
+    for attr in ATTRS {
+        if let Some(value) = profile.get(attr.key) {
+            out.push_str(&format!("{}={}\n", attr.key, value));
+            count += 1;
+        }
+    }
+    if count == 0 {
+        bail!("el perfil de {game} no contiene ajustes");
+    }
+    Ok((out, count))
+}
+
+/// Lee un INI de perfil. Admite el formato de ETOL y una lista plana de
+/// `CLAVE=valor`; las claves desconocidas se ignoran.
+pub fn parse_profile_file(text: &str) -> Result<(BTreeMap<String, i64>, ProfileFileMeta)> {
+    let mut settings = BTreeMap::new();
+    let mut meta = ProfileFileMeta::default();
+    let mut section = String::new();
+    let mut has_sections = false;
+
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_ascii_lowercase();
+            has_sections = true;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            bail!("linea {} no valida: {line}", index + 1);
+        };
+        let key = key.trim();
+        let value = value.trim();
+        let lower = key.to_ascii_lowercase();
+
+        if !has_sections || section == "profile" {
+            match lower.as_str() {
+                "game" => {
+                    meta.game = Some(value.to_string());
+                    continue;
+                }
+                "name" => {
+                    meta.name = Some(value.to_string());
+                    continue;
+                }
+                _ => {}
+            }
+            if has_sections {
+                continue;
+            }
+        }
+        if has_sections && section != "settings" {
+            continue;
+        }
+
+        let Some(attr) = ATTRS.iter().find(|attr| attr.key.eq_ignore_ascii_case(key)) else {
+            continue;
+        };
+        let parsed: i64 = value
+            .parse()
+            .with_context(|| format!("valor no valido para {key} en la linea {}", index + 1))?;
+        if parsed < attr.min || parsed > attr.max {
+            bail!(
+                "valor fuera de rango para {key} en la linea {} ({}..{})",
+                index + 1,
+                attr.min,
+                attr.max
+            );
+        }
+        settings.insert(attr.key.to_string(), parsed);
+    }
+
+    if settings.is_empty() {
+        bail!("el archivo no contiene ajustes de Fanatec reconocidos");
+    }
+    Ok((settings, meta))
+}
+
+/// Guarda un perfil leido de un INI en la configuracion.
+pub fn import_profile(
+    cfg: &mut Config,
+    game: &str,
+    settings: BTreeMap<String, i64>,
+) -> Result<()> {
+    crate::detect::game_def(game).with_context(|| format!("juego desconocido: {game}"))?;
+    if settings.is_empty() {
+        bail!("el perfil esta vacio");
+    }
+    for (key, value) in &settings {
+        checked(key, *value)?;
+    }
+    cfg.fanatec.profiles.insert(game.to_string(), settings);
     Ok(())
 }
 
@@ -321,6 +460,112 @@ pub fn fix_access() -> Result<String> {
     }
 
     if output.status.success() {
+        return Ok(text);
+    }
+
+    match output.status.code() {
+        Some(126) => bail!("autorizacion cancelada"),
+        Some(127) => bail!("pkexec no pudo ejecutar el arreglo"),
+        Some(code) => bail!("el arreglo fallo (codigo {code})\n{text}"),
+        None => bail!("el arreglo fallo\n{text}"),
+    }
+}
+
+/// Busca una regla `uaccess` valida para el hidraw de Fanatec.
+///
+/// Acepta cualquier `.rules` con prefijo menor que 73: el usuario puede tener
+/// la regla creada a mano con otro nombre. Las reglas `99-` no valen porque
+/// `73-seat-late.rules` ya ha ejecutado `uaccess`.
+fn hidraw_rule_status() -> (bool, Option<String>) {
+    let Ok(entries) = fs::read_dir("/etc/udev/rules.d") else {
+        return (false, None);
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".rules") {
+            continue;
+        }
+        let prefix = name
+            .split('-')
+            .next()
+            .and_then(|value| value.parse::<u32>().ok());
+        if prefix.map(|value| value >= 73).unwrap_or(true) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let lower = text.to_lowercase();
+        if lower.contains("hidraw") && lower.contains("0eb7") && lower.contains("uaccess") {
+            found.push(entry.path().display().to_string());
+        }
+    }
+    found.sort();
+    (found.first().is_some(), found.first().cloned())
+}
+
+fn hidraw_script() -> String {
+    format!(
+        r#"set -eu
+mkdir -p /etc/udev/rules.d
+cat > {rule} <<'EOF'
+# ETOL: acceso del usuario al hidraw de Fanatec (Bazzite/Fedora).
+# 70- debe ir antes de 73-seat-late.rules, que aplica uaccess.
+SUBSYSTEM=="hidraw", ATTRS{{idVendor}}=="0eb7", TAG+="uaccess"
+EOF
+if ! grep -q 'uaccess' {rule}; then
+  echo "ERROR: no se pudo escribir la regla hidraw de Fanatec." >&2
+  exit 1
+fi
+udevadm control --reload-rules
+udevadm trigger --action=change --subsystem-match=hidraw
+udevadm settle --timeout=5 >/dev/null 2>&1 || true
+echo "Regla hidraw de Fanatec instalada y aplicada."
+"#,
+        rule = HIDRAW_RULE_PATH
+    )
+}
+
+/// Crea con pkexec la regla `uaccess` del hidraw de Fanatec.
+///
+/// En Bazzite/Fedora, sin esta regla Proton/LMU puede cerrarse al intentar
+/// abrir el volante. No toca firmware ni ajustes.
+pub fn fix_hidraw() -> Result<String> {
+    if !command_exists("pkexec") {
+        bail!(
+            "no se encontro pkexec. Ejecuta esto en una terminal con sudo:\n\n{}",
+            hidraw_script()
+        );
+    }
+
+    let mut command = Command::new("pkexec");
+    command.arg("/bin/sh").arg("-c").arg(hidraw_script());
+    crate::launch::clean_child_env(&mut command);
+
+    let output = command.output().context("no se pudo ejecutar pkexec")?;
+    let mut text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !stderr.is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&stderr);
+    }
+
+    if output.status.success() {
+        let (ok, path) = hidraw_rule_status();
+        if !ok {
+            bail!(
+                "la regla se escribio pero no se detecta una regla hidraw valida. Revisa /etc/udev/rules.d."
+            );
+        }
+        if let Some(path) = path {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&format!("Regla activa: {path}"));
+        }
         return Ok(text);
     }
 
@@ -492,6 +737,51 @@ mod tests {
         let script = access_script("barbas");
         assert!(script.contains(RULE_PATH));
         assert!(script.contains("chown -f barbas"));
+        let status = Command::new("sh")
+            .arg("-n")
+            .arg("-c")
+            .arg(&script)
+            .status()
+            .expect("sh");
+        assert!(status.success());
+    }
+
+    #[test]
+    fn profile_file_roundtrip() {
+        let mut cfg = Config::default();
+        let mut values = BTreeMap::new();
+        values.insert("SEN".to_string(), 900);
+        values.insert("FF".to_string(), 100);
+        cfg.fanatec.profiles.insert("lmu".to_string(), values);
+
+        let (text, count) = profile_file(&cfg, "lmu").unwrap();
+        assert_eq!(count, 2);
+        assert!(text.contains("[settings]"));
+
+        let (parsed, meta) = parse_profile_file(&text).unwrap();
+        assert_eq!(meta.game.as_deref(), Some("lmu"));
+        assert_eq!(parsed.get("SEN"), Some(&900));
+        assert_eq!(parsed.get("FF"), Some(&100));
+    }
+
+    #[test]
+    fn parse_rejects_out_of_range() {
+        assert!(parse_profile_file("[settings]\nSEN=5000\n").is_err());
+    }
+
+    #[test]
+    fn parse_flat_file() {
+        let (parsed, meta) = parse_profile_file("game=lmu\nSEN=900\nFF=100\n").unwrap();
+        assert_eq!(meta.game.as_deref(), Some("lmu"));
+        assert_eq!(parsed.len(), 2);
+    }
+
+    #[test]
+    fn hidraw_script_uses_a_70_uaccess_rule() {
+        let script = hidraw_script();
+        assert!(script.contains("/etc/udev/rules.d/70-etol-fanatec-hidraw.rules"));
+        assert!(script.contains("0eb7"));
+        assert!(script.contains("uaccess"));
         let status = Command::new("sh")
             .arg("-n")
             .arg("-c")

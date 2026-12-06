@@ -591,6 +591,7 @@ h2 {
   flex: 0 0 100%;
   display: block;
   margin-top: 3px;
+  min-height: 2.4em;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--dim);
@@ -683,6 +684,9 @@ h2 {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  /* Las fichas de una misma fila se estiran a la misma altura; esto ancla
+     Lanzar/CrewChief/SimHub al pie para que no queden en escalones. */
+  margin-top: auto;
 }
 
 .game-actions .btn {
@@ -1152,6 +1156,19 @@ h2 {
 .fanatec-game-name {
   font-weight: 600;
   margin-right: auto;
+}
+
+.fanatec-game-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fanatec-game-head-actions .fanatec-head-btn {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  line-height: 1.2;
 }
 
 .fanatec-game .chevron {
@@ -1651,6 +1668,10 @@ h2 {
   font-size: 12.5px;
 }
 
+.gamemode-note {
+  margin-top: 6px;
+}
+
 .display-actions {
   display: flex;
   justify-content: flex-end;
@@ -1731,6 +1752,11 @@ h2 {
   color: var(--muted);
   font-size: 11.5px;
   line-height: 1.4;
+}
+
+.extras-option small.extras-warn {
+  margin-top: 3px;
+  color: var(--warn);
 }
 
 .extras-option code {
