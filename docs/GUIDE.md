@@ -1,6 +1,6 @@
 # ETOL · User guide
 
-**English** · [Español](GUIA.md) · Version 0.5.3
+**English** · [Español](GUIA.md) · Version 0.6.0
 
 Everything ETOL does, how to set up SimHub and CrewChief from scratch and how
 to get the most out of each simulator.
@@ -39,7 +39,8 @@ with one click. It never modifies your games.
 - **Bottles** with a bottle that has SimHub. If you do not have one, ETOL
   creates and prepares it for you.
 - **Optional**: the HF8 pad, the DC2/DC3 pedals, the Fanatec CSL DD wheelbase and
-  KDE Plasma for the dashboards. None of this is needed to open ETOL.
+  KDE Plasma or Hyprland for the dashboards. None of this is needed to open
+  ETOL.
 
 ### Only if you use optional hardware or features
 
@@ -51,24 +52,20 @@ with one click. It never modifies your games.
 - **HF8**: no extra packages; `pkexec` only for the USB access rule.
 - **Port 8888**: `ufw` or `firewalld` only for the Open port button.
 
-### Atomic systems (Bazzite) — beta
-
-**Support for immutable systems is beta.** ETOL detects the environment and
-applies the fixes, but there may still be differences between versions. Classic
-distros remain the primary target.
+### Atomic systems (Bazzite)
 
 ETOL detects whether the system is Atomic (`/run/ostree-booted`, `rpm-ostree`)
 and adapts: it uses `rpm-ostree install --apply-live` for missing packages,
 accepts Bottles as a system Flatpak, normalizes `/home` → `/var/home` and
 applies udev/Flatpak permissions to the right scope. **Options → Detected
-environment** shows the result and lets you re-detect it after an
-`rpm-ostree upgrade`.
+environment** shows the result (system, desktop and session) and lets you
+re-detect it after an `rpm-ostree upgrade`.
 
 ### Opening the AppImage
 
 ```bash
-chmod +x ETOL-0.5.3-linux-x86_64-portable.AppImage
-./ETOL-0.5.3-linux-x86_64-portable.AppImage
+chmod +x ETOL-0.6.0-linux-x86_64-portable.AppImage
+./ETOL-0.6.0-linux-x86_64-portable.AppImage
 ```
 
 The **portable** build uses the system WebKit and needs `libwebkit2gtk-4.1` and
@@ -156,7 +153,7 @@ ETOL must stay open to watch. You can leave it in the tray: closing the window
 keeps it in the background.
 
 When you exit ETOL it stops the bridges, closes the apps it opened and disables
-the KWin rule used by the dashboards.
+the window rules used by the dashboards.
 
 ### Display configuration
 
@@ -177,6 +174,27 @@ The wrapper goes in front of the game, including with Gamescope
 
 **Wayland + lsfg-vk**: if you enable Wayland and use lsfg-vk, use Gamescope.
 Without Gamescope, that combination does not work well.
+
+### Window rules for simulators (beta)
+
+> **Beta:** the simulator window-rule wizard is a work in progress and may
+> change in future versions. Dashboard rules are not in beta.
+
+The **Window rules** button next to Display settings opens a wizard to choose
+the **simulator**, the desktop (**Hyprland** or **KDE Plasma**), the monitors
+that form the play area and the geometry (X, Y, width and height); you can also
+edit the region by hand. If there is a fourth monitor, it only joins the rule
+when you tick its box.
+
+The options let you open the window borderless, prevent the game from switching
+to fullscreen, hide the DMS bar and dock while playing (Hyprland) and install a
+KWin reinforcement script for games that request fullscreen again on startup.
+
+On **Hyprland** the rule is saved to `~/.config/hypr/etol-games.lua` and loaded
+with `require("etol-games")` from `hyprland.lua`. It works with any Hyprland Lua
+configuration and **does not modify** `~/.config/hypr/dms/user.lua`. On **KDE
+Plasma** it is written to `~/.config/kwinrulesrc`; if the script is enabled, it
+is installed under `~/.local/share/kwin/scripts/`.
 
 ---
 
@@ -222,18 +240,26 @@ SimHub. They never write into the game.
 
 ## 7. Desktop: what works on each one
 
-| Feature | KDE Plasma | GNOME | niri / other Wayland |
-|---|---|---|---|
-| App, detection and telemetry | Yes | Yes | Yes |
-| Dashboards over the game | **Yes**, KWin rule | No | No |
-| Is gamescope needed? | **No: works with or without gamescope** | Not applicable | Not applicable |
-| Tray icon | Native | AppIndicator extension | Bar with a tray module |
-| Close to tray | Yes | With the extension | With the bar |
+| Feature | KDE Plasma | Hyprland | GNOME | niri / other Wayland |
+|---|---|---|---|---|
+| App, detection and telemetry | Yes | Yes | Yes | Yes |
+| Dashboards over the game | **Yes**, KWin rule | **Yes**, Hyprland rules | No | No |
+| Is gamescope needed? | **No: works with or without gamescope** | **No** | Not applicable | Not applicable |
+| Tray icon | Native | Bar with a tray module | AppIndicator extension | Bar with a tray module |
+| Close to tray | Yes | With the bar | With the extension | With the bar |
 
-The dashboards over the game are a **KWin rule** that places the SimHub window
-above the simulator. On Plasma it works **with or without gamescope**; gamescope
-is not required. GNOME and niri do not implement that rule, so there ETOL
-provides telemetry and apps but no overlay.
+On KDE Plasma the dashboards over the game are a **KWin rule** that places the
+SimHub window above the simulator; it works **with or without gamescope**. On
+Hyprland (0.55 or newer, Lua configuration `~/.config/hypr/hyprland.lua`) ETOL
+manages `~/.config/hypr/etol.lua`: ETOL, SimHub and CrewChief open as normal
+floating windows; clicking the simulator leaves them behind it, but they can
+still be brought to the front or moved between screens normally (taskbar,
+Alt+Tab or the ETOL tray); SimHub dashboards stay pinned above the game. The LMU window adapts to three
+contiguous monitors or to the active monitor on a single screen. ETOL detects
+the desktop and picks the
+KWin or Hyprland rules automatically. Per-game simulator window rules are in
+beta (dashboard rules are not). GNOME and niri do not implement those rules, so there ETOL provides telemetry and
+apps but no overlay.
 
 ETOL also installs a **group icon** for SimHub and CrewChief (CrewChief on
 top, SimHub below) and its `.desktop` entry for the `steam_proton` window
@@ -372,11 +398,14 @@ entry points to the new path. The file is
 `libwebkit2gtk-4.1` and `libgtk-3`. With glibc 2.44 or newer try the **full**
 build. Without FUSE2: `./ETOL-*.AppImage --appimage-extract-and-run`.
 
-**The dashboards do not appear above the game.** That feature is exclusive to
-KDE Plasma (KWin rule). On Plasma gamescope is not needed.
+**The dashboards do not appear above the game.** They need KDE Plasma (KWin
+rule) or Hyprland 0.55+ with Lua configuration (`~/.config/hypr/hyprland.lua`).
+On Plasma gamescope is not needed. On Hyprland check that
+`~/.config/hypr/hyprland.lua` loads `require("etol")` and that **Dashboards over
+the game** is enabled.
 
-On **Bazzite/Fedora**, ETOL 0.5.3 now finds `qdbus-qt6` and the rule accepts
-both `steam_proton` and `simhubwpf.exe`. If you created the
+On **Bazzite/Fedora**, ETOL finds `qdbus-qt6` and the rule accepts both
+`steam_proton` and `simhubwpf.exe`. If you created the
 `~/.local/bin/kwriteconfig6` interceptor or the `~/.local/bin/qdbus6` link,
 remove them, enable **Dashboards over the game** again and open the game.
 

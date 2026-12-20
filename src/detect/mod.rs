@@ -316,6 +316,7 @@ pub fn detect() -> Config {
         cfg.devices = prev.devices.clone();
         cfg.daemon = prev.daemon.clone();
         cfg.overlays = prev.overlays.clone();
+        cfg.window_rules = prev.window_rules.clone();
         cfg.ui = prev.ui.clone();
         // Los perfiles del volante no se pierden al redetectar.
         cfg.fanatec = prev.fanatec.clone();

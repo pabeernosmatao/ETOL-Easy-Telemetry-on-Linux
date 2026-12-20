@@ -75,6 +75,9 @@ pub struct Config {
     pub devices: Devices,
     pub daemon: Daemon,
     pub overlays: Overlays,
+    /// Reglas de ventana por juego creadas desde Configuracion de pantallas.
+    /// Clave: `<escritorio>:<juego>` (`hyprland:lmu`, `kde:acc`...).
+    pub window_rules: BTreeMap<String, WindowRuleConfig>,
     pub ui: Ui,
     pub fanatec: FanatecSettings,
     pub games: BTreeMap<String, Game>,
@@ -257,17 +260,60 @@ impl Default for DaemonGame {
     }
 }
 
-/// Overlays de SimHub por encima del simulador.
+/// Reglas de ventana para los dashboards y las apps flotantes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Overlays {
     /// Activa la regla de KWin mientras hay un simulador en marcha.
     pub kwin: bool,
+    /// Activa las reglas de ventana de Hyprland.
+    pub hyprland: bool,
 }
 
 impl Default for Overlays {
     fn default() -> Self {
-        Self { kwin: true }
+        Self {
+            kwin: true,
+            hyprland: true,
+        }
+    }
+}
+
+/// Regla de ventana para un simulador concreto.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WindowRuleConfig {
+    pub game: String,
+    /// `hyprland` o `kde`.
+    pub desktop: String,
+    /// Nombres de los monitores que forman la region (opcional).
+    pub monitors: Vec<String>,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub borderless: bool,
+    pub suppress_fullscreen: bool,
+    pub hide_dms_bars: bool,
+    /// En KDE: instala un script KWin que reafirma la ventana al abrirse.
+    pub kwin_script: bool,
+}
+
+impl Default for WindowRuleConfig {
+    fn default() -> Self {
+        Self {
+            game: String::new(),
+            desktop: "hyprland".to_string(),
+            monitors: Vec::new(),
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            borderless: true,
+            suppress_fullscreen: true,
+            hide_dms_bars: false,
+            kwin_script: false,
+        }
     }
 }
 
@@ -531,6 +577,7 @@ impl Config {
             ["daemon", "enabled"] => self.daemon.enabled = parse_bool(value)?,
             ["daemon", "close_apps"] => self.daemon.close_apps = parse_bool(value)?,
             ["overlays", "kwin"] => self.overlays.kwin = parse_bool(value)?,
+            ["overlays", "hyprland"] => self.overlays.hyprland = parse_bool(value)?,
             ["ui", "language"] => {
                 let value = value.trim().to_lowercase();
                 match value.as_str() {
@@ -609,5 +656,27 @@ fn parse_bool(raw: &str) -> Result<bool> {
         "1" | "true" | "si" | "sí" | "yes" | "on" => Ok(true),
         "0" | "false" | "no" | "off" => Ok(false),
         other => bail!("valor booleano invalido: {other}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hyprland_overlay_can_be_toggled() {
+        let mut cfg = Config::default();
+        assert!(cfg.overlays.kwin);
+        assert!(cfg.overlays.hyprland);
+        cfg.apply_override("overlays.hyprland", "false").unwrap();
+        assert!(!cfg.overlays.hyprland);
+        cfg.apply_override("overlays.hyprland", "true").unwrap();
+        assert!(cfg.overlays.hyprland);
+    }
+
+    #[test]
+    fn old_config_defaults_to_hyprland_rules_enabled() {
+        let cfg: Config = toml::from_str("[overlays]\nkwin = true\n").unwrap();
+        assert!(cfg.overlays.hyprland);
     }
 }

@@ -21,10 +21,11 @@ use etol::daemon::{self, Action};
 use etol::detect;
 use etol::doctor::{self, Check};
 use etol::envgen;
+use etol::hyprland;
 use etol::i18n;
+use etol::kwin;
 use etol::launch::{self, AppKind, Launched, Mode, StopReport};
 use etol::logs;
-use etol::kwin;
 use etol::state;
 use etol::status::{self, Snapshot};
 
@@ -156,9 +157,11 @@ fn bootstrap_inner() -> Result<Bootstrap> {
         logs::info(
             "system",
             format!(
-                "{} / {} · home_real={} · flatpak={} · paquetes={}",
+                "{} / {} · escritorio={} ({}) · home_real={} · flatpak={} · paquetes={}",
                 cfg.system.kind,
                 cfg.system.distro,
+                cfg.system.desktop,
+                cfg.system.session,
                 cfg.system.home_real,
                 cfg.system.flatpak_scope,
                 cfg.system.package_backend
@@ -273,9 +276,11 @@ async fn detect_system() -> Result<etol::system::SystemInfo, String> {
         logs::info(
             "system",
             format!(
-                "redetectado: {} / {} · home_real={} · flatpak={} · paquetes={}",
+                "redetectado: {} / {} · escritorio={} ({}) · home_real={} · flatpak={} · paquetes={}",
                 info.kind,
                 info.distro,
+                info.desktop,
+                info.session,
                 info.home_real,
                 info.flatpak_scope,
                 info.package_backend
@@ -1372,6 +1377,9 @@ fn retry_native_tray(app: tauri::AppHandle) {
 }
 
 fn show_main(app: &tauri::AppHandle) {
+    // En Hyprland las apps flotantes pueden estar ocultas en un workspace
+    // especial; al llamar a ETOL desde la bandeja se restauran todas.
+    hyprland::reveal_apps();
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -1561,6 +1569,9 @@ fn spawn_daemon(app: tauri::AppHandle) {
         logs::info("daemon", "vigilante iniciado");
         let mut overlay_on = kwin::status() == kwin::Status::Enabled;
         let mut overlay_error = false;
+        // Ultimo estado (escritorio Hyprland, opcion activa) aplicado.
+        let mut hypr_key: Option<(String, bool)> = None;
+        let mut hypr_error = false;
         // La configuracion solo se relee cuando cambia el fichero.
         let mut cached: Option<(Option<std::time::SystemTime>, Arc<Config>)> = None;
         let mut last_diag: Option<std::time::Instant> = None;
@@ -1568,6 +1579,7 @@ fn spawn_daemon(app: tauri::AppHandle) {
         // Al arrancar no deben quedar puentes de una sesion anterior. Si el
         // juego esta abierto, su puente se conserva; los demas se paran.
         if let Ok(cfg) = Config::load() {
+            etol::window_rules::sync_saved(&cfg);
             if cfg.daemon.enabled {
                 let running = daemon::running_games(&cfg);
                 let running_ids: Vec<&str> = running.iter().map(|def| def.id).collect();
@@ -1611,7 +1623,7 @@ fn spawn_daemon(app: tauri::AppHandle) {
                 },
             };
 
-            // Un solo barrido de /proc por tick: lo usan KWin y el vigilante.
+            // Un solo barrido de /proc por tick: lo usan las reglas y el vigilante.
             let running = daemon::running_games(&cfg);
             if running.is_empty()
                 && last_diag
@@ -1630,30 +1642,75 @@ fn spawn_daemon(app: tauri::AppHandle) {
                     last_diag = Some(std::time::Instant::now());
                 }
             }
-            let desired = cfg.overlays.kwin && !running.is_empty();
-            if desired != overlay_on {
-                match kwin::set_enabled(desired) {
-                    Ok(()) => {
-                        overlay_on = desired;
-                        overlay_error = false;
-                        logs::info(
-                            "kwin",
-                            format!(
-                                "dashboards sobre el juego: {}",
-                                if desired { "activados" } else { "desactivados" }
-                            ),
-                        );
-                    }
-                    Err(error) => {
-                        if !overlay_error {
-                            logs::warn(
-                                "kwin",
+            if cfg.system.is_hyprland() {
+                // Hyprland permite reglas persistentes en Lua: se escriben una
+                // vez por cambio de opcion/escritorio y Hyprland recarga solo.
+                let key = (cfg.system.desktop.clone(), cfg.overlays.hyprland);
+                if hypr_key.as_ref() != Some(&key) {
+                    match hyprland::sync(cfg.overlays.hyprland) {
+                        Ok(()) => {
+                            hypr_error = false;
+                            logs::info(
+                                "hyprland",
                                 format!(
-                                    "no se pudo {} la regla de overlays: {error:#}",
-                                    if desired { "activar" } else { "desactivar" }
+                                    "reglas de ventana: {}",
+                                    if cfg.overlays.hyprland {
+                                        "activadas"
+                                    } else {
+                                        "desactivadas"
+                                    }
                                 ),
                             );
-                            overlay_error = true;
+                        }
+                        Err(error) => {
+                            if !hypr_error {
+                                logs::warn(
+                                    "hyprland",
+                                    format!(
+                                        "no se pudieron {} las reglas: {error:#}",
+                                        if cfg.overlays.hyprland {
+                                            "activar"
+                                        } else {
+                                            "desactivar"
+                                        }
+                                    ),
+                                );
+                                hypr_error = true;
+                            }
+                        }
+                    }
+                    hypr_key = Some(key);
+                }
+            } else {
+                if hypr_key.is_some() {
+                    hyprland::disable_if_exists();
+                    hypr_key = None;
+                }
+                let desired = cfg.overlays.kwin && !running.is_empty();
+                if desired != overlay_on {
+                    match kwin::set_enabled(desired) {
+                        Ok(()) => {
+                            overlay_on = desired;
+                            overlay_error = false;
+                            logs::info(
+                                "kwin",
+                                format!(
+                                    "dashboards sobre el juego: {}",
+                                    if desired { "activados" } else { "desactivados" }
+                                ),
+                            );
+                        }
+                        Err(error) => {
+                            if !overlay_error {
+                                logs::warn(
+                                    "kwin",
+                                    format!(
+                                        "no se pudo {} la regla de overlays: {error:#}",
+                                        if desired { "activar" } else { "desactivar" }
+                                    ),
+                                );
+                                overlay_error = true;
+                            }
                         }
                     }
                 }
@@ -1677,8 +1734,9 @@ fn cleanup_before_exit() {
         return;
     }
     QUITTING.store(true, Ordering::Relaxed);
-    // La regla de overlays no debe quedar activa sin ETOL.
+    // Las reglas de overlays no deben quedar activas sin ETOL.
     kwin::disable_if_exists();
+    hyprland::disable_if_exists();
 
     let Ok(cfg) = Config::load() else {
         logs::warn("quit", "no se pudo leer la configuracion; salgo sin limpiar");
@@ -2054,6 +2112,23 @@ async fn configure_game(game: String) -> Result<GameConfigRun, String> {
 }
 
 #[tauri::command]
+async fn window_rule_setup() -> Result<etol::window_rules::WindowRuleSetup, String> {
+    blocking(etol::window_rules::setup).await
+}
+
+#[tauri::command]
+async fn window_rule_monitors(desktop: String) -> Result<etol::window_rules::MonitorsResult, String> {
+    blocking(move || Ok(etol::window_rules::monitors(&desktop))).await
+}
+
+#[tauri::command]
+async fn save_window_rule(
+    rule: etol::config::WindowRuleConfig,
+) -> Result<etol::window_rules::SaveRuleResult, String> {
+    blocking(move || etol::window_rules::save_rule(rule)).await
+}
+
+#[tauri::command]
 async fn port_check_plan(port: u16) -> Result<portcheck::PortCheckPlan, String> {
     blocking(move || portcheck::plan(port)).await
 }
@@ -2255,6 +2330,9 @@ fn main() {
             run_setup_script,
             setup_progress,
             configure_game,
+            window_rule_setup,
+            window_rule_monitors,
+            save_window_rule,
             port_check_plan,
             open_port_check,
             port_check_result,
@@ -2265,7 +2343,7 @@ fn main() {
         .expect("error al iniciar la interfaz de etol")
         .run(|_app, event| {
             // Alt+F4, cierre de sesion o salida desde la bandeja: en todos los
-            // casos se paran los puentes y se desactiva la regla de KWin.
+            // casos se paran los puentes y se desactivan las reglas de overlays.
             if matches!(event, tauri::RunEvent::Exit) {
                 cleanup_before_exit();
             }

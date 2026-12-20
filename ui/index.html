@@ -42,6 +42,9 @@
               <button class="btn ghost" id="btn-display-config">
                 <span class="icon">▣</span> Configuración de pantallas
               </button>
+              <button class="btn ghost" id="btn-window-rule">
+                <span class="icon">▤</span> Reglas de ventanas
+              </button>
             </div>
           </div>
           <div class="games" id="games">
@@ -319,12 +322,14 @@
                 <div class="option-main">
                   <div class="option-label">Dashboards sobre el juego</div>
                   <div class="option-help">
-                    Muestra los dashboards de SimHub por encima del simulador, incluso a
-                    pantalla completa. ETOL activa la regla de KWin solo mientras juegas y
-                    la desactiva al salir, para que no tapen el escritorio. Solo KDE/KWin.
+                    En KDE/KWin coloca los dashboards de SimHub en la capa Overlay mientras
+                    juegas. En Hyprland abre ETOL, SimHub y CrewChief como ventanas flotantes
+                    normales: al pulsar el simulador quedan detrás del juego, pero puedes
+                    traerlas al frente o moverlas de pantalla con normalidad; los dashboards de
+                    SimHub quedan siempre encima. En otros escritorios no está disponible.
                   </div>
                 </div>
-                <label class="switch small" title="Poner los dashboards de SimHub en la capa Overlay mientras juegas">
+                <label class="switch small" title="Aplicar las reglas de ventana de los dashboards mientras juegas">
                   <input type="checkbox" id="opt-kwin-overlay" />
                   <span class="switch-track"><span class="switch-thumb"></span></span>
                 </label>
@@ -548,6 +553,52 @@
           </div>
           <p class="extras-note">Wayland, HDR y Adaptive Sync valen para cualquier tarjeta; las opciones de AMD y NVIDIA solo se aplican si tienes esa GPU. En modo sin gamescope se usan las variables de entorno (Wayland, AMD/NVIDIA y MangoHud) y se omiten las opciones marcadas «solo gamescope».</p>
         </section>
+      </div>
+    </dialog>
+
+    <dialog class="modal window-rule-dialog" id="window-rule-dialog">
+      <div class="modal-head">
+        <h3>Reglas de ventanas</h3>
+        <button class="link" id="window-rule-close">cerrar</button>
+      </div>
+      <div class="rule-body">
+        <div class="display-row">
+          <span class="display-label">Simulador</span>
+          <select id="rule-game" class="rule-select"></select>
+        </div>
+        <div class="display-row">
+          <span class="display-label">Escritorio</span>
+          <div class="segmented" id="rule-desktop">
+            <button class="seg" data-rule-desktop="kde">KDE Plasma</button>
+            <button class="seg" data-rule-desktop="hyprland">Hyprland</button>
+          </div>
+        </div>
+        <div class="display-row" id="rule-monitor-row">
+          <span class="display-label">Monitores</span>
+          <div class="rule-monitors" id="rule-monitors"></div>
+        </div>
+        <div class="display-row rule-geometry">
+          <span class="display-label">Región</span>
+          <label>X <input type="number" id="rule-x" step="1" /></label>
+          <label>Y <input type="number" id="rule-y" step="1" /></label>
+          <label>Ancho <input type="number" id="rule-width" min="1" step="1" /></label>
+          <label>Alto <input type="number" id="rule-height" min="1" step="1" /></label>
+          <span class="rule-resolution" id="rule-resolution"></span>
+        </div>
+        <div class="display-row rule-options">
+          <span class="display-label">Opciones</span>
+          <label class="rule-check"><input type="checkbox" id="rule-borderless" /> <span>Sin bordes</span></label>
+          <label class="rule-check"><input type="checkbox" id="rule-suppress" /> <span>Evitar pantalla completa</span></label>
+          <label class="rule-check" id="rule-dms-wrap"><input type="checkbox" id="rule-dms-bars" /> <span>Ocultar barra y dock de DMS</span></label>
+          <label class="rule-check" id="rule-script-wrap"><input type="checkbox" id="rule-kwin-script" /> <span>Script de KWin para reafirmar la ventana</span></label>
+        </div>
+        <p class="display-note">Las reglas de ventana para simuladores están en beta: pueden cambiar en próximas versiones. Las de dashboards no.</p>
+        <p class="display-note" id="rule-note" data-no-i18n></p>
+        <p class="rule-status" id="rule-status" hidden data-no-i18n></p>
+        <div class="display-actions">
+          <button class="btn ghost" id="window-rule-cancel">Cancelar</button>
+          <button class="btn" id="btn-create-window-rule">Crear regla</button>
+        </div>
       </div>
     </dialog>
 

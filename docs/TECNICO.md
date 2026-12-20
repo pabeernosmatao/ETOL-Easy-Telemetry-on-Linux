@@ -45,6 +45,9 @@ que ejecutar en una instalación nueva.
 | `bridge.run_base` | `/tmp/etol` |
 | `hf8.enabled` | `true` / `false` |
 | `hf8.com_port` | `COM33` |
+| `overlays.kwin` | `true` / `false` (dashboards con regla de KWin) |
+| `overlays.hyprland` | `true` / `false` (reglas de ventana de Hyprland) |
+| `window_rules.<escritorio>:<juego>` | regla creada desde Configuración de pantallas |
 | `games.<id>.path` | ruta de instalación del juego |
 | `games.<id>.prefix` | `compatdata/<appid>/pfx` |
 | `games.<id>.proton` | carpeta de Proton |
@@ -97,6 +100,36 @@ Juegos: `lmu`, `ams2`, `acevo`, `assetto`, `acc`, `rf2`, `dirt2`, `ets2`, `beamn
 3. **Bottles**: Flatpak de usuario, Flatpak de sistema y nativo; elige la
    botella que tenga SimHub.
 4. **HF8**: USB `04d8:ee96` y el enlace de su COM en `dosdevices`.
+5. **Escritorio y sesión**: variables de sesión (`XDG_CURRENT_DESKTOP`,
+   `HYPRLAND_INSTANCE_SIGNATURE`, `KDE_FULL_SESSION`, `NIRI_SOCKET`,
+   `WAYLAND_DISPLAY`...). Se guarda en `[system]` y decide qué reglas de
+   ventana usar: KWin en KDE Plasma o Hyprland (0.55+, Lua) en Hyprland.
+
+## Reglas de ventana de Hyprland
+
+- Fragmento: `~/.config/hypr/etol.lua` (generado por ETOL).
+- Se carga añadiendo `require("etol")` a `~/.config/hypr/hyprland.lua`.
+- Abre ETOL, SimHub y CrewChief como ventanas flotantes normales; ancla los
+  dashboards de SimHub (`... (WPF Renderer)`) por encima del juego; al enfocar
+  el simulador lo sube por encima de las apps flotantes, que se pueden traer al
+  frente o mover entre pantallas con normalidad (barra, Alt+Tab o bandeja).
+- La ventana de LMU se coloca en tres monitores contiguos de la misma fila o
+  en el monitor activo si no hay triple monitor.
+- Al desactivar la opción o salir de ETOL el fragmento queda inerte y se
+  desanclan los dashboards abiertos.
+
+## Reglas de ventana por juego (beta)
+
+> Funcion en beta: el asistente de reglas de ventana para simuladores y los
+> formatos generados pueden cambiar. Las reglas de los dashboards no estan en
+> beta.
+
+- Se crean desde **Reglas de ventanas** (junto a Configuración de pantallas) y
+  se guardan en `[window_rules]` de `config.toml`.
+- Hyprland: `~/.config/hypr/etol-games.lua`, cargado con
+  `require("etol-games")` desde `hyprland.lua`; no se toca `dms/user.lua`.
+- KDE: regla en `~/.config/kwinrulesrc`; script opcional en
+  `~/.local/share/kwin/scripts/etol-window-<juego>/` y habilitado en `kwinrc`.
 
 ## Estructura del proyecto
 

@@ -26,6 +26,12 @@ pub struct SystemInfo {
     pub distro: String,
     /// Nombre legible de la distribucion.
     pub distro_name: String,
+    /// Escritorio detectado: `kde`, `hyprland`, `gnome`, `niri`, `sway`...
+    pub desktop: String,
+    /// Nombre legible del escritorio (`KDE Plasma`, `Hyprland`, `GNOME`...).
+    pub desktop_name: String,
+    /// Sesion grafica: `wayland`, `x11` o `unknown`.
+    pub session: String,
     /// `$HOME` literal.
     pub home: String,
     /// `$HOME` canonicalizado (`/var/home/...` en Bazzite).
@@ -50,6 +56,9 @@ impl Default for SystemInfo {
             kind: "unknown".to_string(),
             distro: "unknown".to_string(),
             distro_name: "Desconocido".to_string(),
+            desktop: "unknown".to_string(),
+            desktop_name: "Desconocido".to_string(),
+            session: "unknown".to_string(),
             home: String::new(),
             home_real: String::new(),
             flatpak_scope: "none".to_string(),
@@ -65,6 +74,16 @@ impl Default for SystemInfo {
 impl SystemInfo {
     pub fn is_atomic(&self) -> bool {
         self.kind == "atomic"
+    }
+
+    /// El escritorio usa las reglas de ventana de Hyprland.
+    pub fn is_hyprland(&self) -> bool {
+        self.desktop == "hyprland"
+    }
+
+    /// El escritorio usa las reglas de ventana de KWin.
+    pub fn is_kde(&self) -> bool {
+        self.desktop == "kde"
     }
 
     /// Nombre del paquete que proporciona un comando en este sistema.
@@ -145,10 +164,17 @@ pub fn detect() -> SystemInfo {
         "unknown"
     };
 
+    let env = |key: &str| std::env::var(key).ok();
+    let (desktop, desktop_name) = desktop_from_env(&env);
+    let session = session_from_env(&env);
+
     SystemInfo {
         kind: if atomic { "atomic" } else { "classic" }.to_string(),
         distro,
         distro_name,
+        desktop,
+        desktop_name,
+        session,
         home: home.display().to_string(),
         home_real: home_real.display().to_string(),
         flatpak_scope: flatpak_scope(),
@@ -158,6 +184,59 @@ pub fn detect() -> SystemInfo {
         altfiles: Path::new("/usr/lib/group").is_file()
             && Path::new("/usr/lib/passwd").is_file(),
         detected: crate::util::now_utc(),
+    }
+}
+
+/// Identifica el escritorio a partir de las variables de la sesion.
+///
+/// Las variables pueden venir sin mayusculas consistentes o con varios
+/// escritorios apilados (`ubuntu:GNOME`), por eso se normaliza todo.
+fn desktop_from_env(get: &impl Fn(&str) -> Option<String>) -> (String, String) {
+    let value = |key: &str| {
+        get(key)
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase()
+    };
+    let raw = [value("XDG_CURRENT_DESKTOP"), value("XDG_SESSION_DESKTOP"), value("DESKTOP_SESSION")]
+        .join(":");
+    let has = |needle: &str| raw.contains(needle);
+
+    let detected = if !value("HYPRLAND_INSTANCE_SIGNATURE").is_empty() || has("hyprland") {
+        ("hyprland", "Hyprland")
+    } else if value("KDE_FULL_SESSION") == "true" || has("kde") || has("plasma") {
+        ("kde", "KDE Plasma")
+    } else if has("gnome") || !value("GNOME_DESKTOP_SESSION_ID").is_empty() {
+        ("gnome", "GNOME")
+    } else if !value("NIRI_SOCKET").is_empty() || has("niri") {
+        ("niri", "niri")
+    } else if !value("SWAYSOCK").is_empty() || has("sway") {
+        ("sway", "Sway")
+    } else if has("xfce") {
+        ("xfce", "Xfce")
+    } else if has("cinnamon") {
+        ("cinnamon", "Cinnamon")
+    } else if has("mate") {
+        ("mate", "MATE")
+    } else if has("lxqt") {
+        ("lxqt", "LXQt")
+    } else if has("cosmic") {
+        ("cosmic", "COSMIC")
+    } else {
+        ("unknown", "Desconocido")
+    };
+
+    (detected.0.to_string(), detected.1.to_string())
+}
+
+fn session_from_env(get: &impl Fn(&str) -> Option<String>) -> String {
+    let value = |key: &str| get(key).unwrap_or_default().trim().to_lowercase();
+    if !value("WAYLAND_DISPLAY").is_empty() || value("XDG_SESSION_TYPE") == "wayland" {
+        "wayland".to_string()
+    } else if value("XDG_SESSION_TYPE") == "x11" || !value("DISPLAY").is_empty() {
+        "x11".to_string()
+    } else {
+        "unknown".to_string()
     }
 }
 
@@ -264,6 +343,51 @@ ID_LIKE=arch
         assert_eq!(
             parse_os_release(text),
             ("cachyos".into(), "CachyOS Linux".into())
+        );
+    }
+
+    #[test]
+    fn detects_desktop_types_for_window_rules() {
+        let env = |values: &'static [(&'static str, &'static str)]| {
+            move |key: &str| {
+                values
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| (*value).to_string())
+            }
+        };
+
+        assert_eq!(
+            desktop_from_env(&env(&[
+                ("XDG_CURRENT_DESKTOP", "Hyprland"),
+                ("HYPRLAND_INSTANCE_SIGNATURE", "abc"),
+            ])),
+            ("hyprland".into(), "Hyprland".into())
+        );
+        assert_eq!(
+            desktop_from_env(&env(&[("KDE_FULL_SESSION", "true")])),
+            ("kde".into(), "KDE Plasma".into())
+        );
+        assert_eq!(
+            desktop_from_env(&env(&[("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")])),
+            ("gnome".into(), "GNOME".into())
+        );
+        assert_eq!(
+            desktop_from_env(&env(&[("NIRI_SOCKET", "/run/user/1000/niri.sock")])),
+            ("niri".into(), "niri".into())
+        );
+        assert_eq!(
+            desktop_from_env(&env(&[])),
+            ("unknown".into(), "Desconocido".into())
+        );
+
+        assert_eq!(
+            session_from_env(&env(&[("WAYLAND_DISPLAY", "wayland-1")])),
+            "wayland"
+        );
+        assert_eq!(
+            session_from_env(&env(&[("DISPLAY", ":0")])),
+            "x11"
         );
     }
 

@@ -150,6 +150,10 @@ function setLanguage(lang) {
     renderSystem(state.config.system);
   }
   renderDisplayConfig();
+  if ($("#window-rule-dialog")?.open) {
+    renderRuleNote();
+    updateRuleVisibility();
+  }
   translateDom(document);
 }
 
@@ -2354,6 +2358,10 @@ function renderSystem(system) {
         ? t("Clásico")
         : t("Desconocido");
   const distro = info.distro_name || info.distro || "—";
+  const desktop = info.desktop_name || info.desktop || "—";
+  const session =
+    info.session === "wayland" ? "Wayland" : info.session === "x11" ? "X11" : "";
+  const desktopText = session ? `${desktop} · ${session}` : desktop;
   const scope =
     info.flatpak_scope === "system"
       ? t("sistema")
@@ -2363,6 +2371,7 @@ function renderSystem(system) {
   const paths = info.needs_path_normalization ? t("normalizadas") : t("sin cambios");
   const items = [
     [t("Sistema"), `${kind} · ${distro}`, info.kind === "unknown" ? "warn" : "ok"],
+    [t("Escritorio"), desktopText, info.desktop === "unknown" ? "warn" : "ok"],
     [t("Home real"), info.home_real || "—", ""],
     [t("Flatpak"), scope, info.flatpak_scope === "none" ? "warn" : "ok"],
     [t("Paquetes"), info.package_backend || "—", ""],
@@ -2403,7 +2412,16 @@ function renderOptions(payload = {}) {
   });
   $("#opt-scan-usb").checked = devices.scan_usb !== false;
   $("#opt-daemon-enabled").checked = daemon.enabled === true;
-  $("#opt-kwin-overlay").checked = overlays.kwin !== false;
+  const desktop = cfg.system?.desktop ?? "unknown";
+  const overlaySupported = desktop === "kde" || desktop === "hyprland";
+  const overlayInput = $("#opt-kwin-overlay");
+  overlayInput.checked =
+    desktop === "hyprland"
+      ? overlays.hyprland !== false
+      : desktop === "kde"
+        ? overlays.kwin !== false
+        : false;
+  overlayInput.disabled = !overlaySupported;
   renderDaemonGames();
 
   const path = payload.logs_path ?? state.logsPath;
@@ -3058,8 +3076,14 @@ $("#opt-daemon-enabled").addEventListener("change", (event) => {
 
 $("#opt-kwin-overlay").addEventListener("change", (event) => {
   const enabled = event.currentTarget.checked;
+  const desktop = state.config?.system?.desktop;
+  if (desktop !== "hyprland" && desktop !== "kde") {
+    event.currentTarget.checked = false;
+    return;
+  }
+  const key = desktop === "hyprland" ? "overlays.hyprland" : "overlays.kwin";
   saveOption(
-    "overlays.kwin",
+    key,
     enabled ? "true" : "false",
     enabled ? "Dashboards sobre el juego activados" : "Dashboards sobre el juego desactivados"
   );
@@ -3072,6 +3096,7 @@ $("#btn-system-redetect").addEventListener("click", async (event) => {
     const system = await call("detect_system");
     if (state.config) state.config.system = system;
     renderSystem(system);
+    renderOptions();
     toast("Entorno detectado actualizado", "ok");
     await Promise.all([refreshStatus(true), refreshDoctor()]);
   } catch (error) {
@@ -3477,11 +3502,17 @@ $("#btn-guide").addEventListener("click", async () => {
 });
 
 $("#display-config-close").addEventListener("click", () => {
+  const rules = $("#window-rule-dialog");
+  if (rules?.open) rules.close();
   $("#display-config").close();
 });
 
 $("#display-config").addEventListener("click", (event) => {
-  if (event.target === $("#display-config")) $("#display-config").close();
+  if (event.target === $("#display-config")) {
+    const rules = $("#window-rule-dialog");
+    if (rules?.open) rules.close();
+    $("#display-config").close();
+  }
 });
 
 $("#display-config").addEventListener("change", (event) => {
@@ -3512,6 +3543,406 @@ $("#btn-copy-display").addEventListener("click", async () => {
     toast("Comando copiado", "ok");
   } catch (error) {
     fail(error);
+  }
+});
+
+/* ------------------------------------------- reglas de ventana por juego */
+
+let ruleSetup = null;
+let ruleDesktop = "hyprland";
+let ruleMonitors = [];
+let ruleMonitorsError = null;
+let ruleSelectedMonitors = new Set();
+
+function ruleCurrentGame() {
+  return $("#rule-game")?.value ?? "";
+}
+
+function ruleGameInfo(id = ruleCurrentGame()) {
+  return (ruleSetup?.games ?? []).find((game) => game.id === id) ?? null;
+}
+
+function ruleSaved(desktop, game) {
+  return (
+    (ruleSetup?.rules ?? []).find(
+      (rule) => rule.desktop === desktop && rule.game === game
+    ) ?? null
+  );
+}
+
+function defaultRuleMonitors(monitors) {
+  if (!monitors?.length) return [];
+  const groups = [];
+  for (const monitor of monitors) {
+    let group = groups.find(
+      (item) => item.y === monitor.y && item.height === monitor.height
+    );
+    if (!group) {
+      group = { y: monitor.y, height: monitor.height, items: [] };
+      groups.push(group);
+    }
+    group.items.push(monitor);
+  }
+  let best = null;
+  for (const group of groups) {
+    const items = [...group.items].sort((a, b) => a.x - b.x);
+    let right = items[0].x;
+    let contiguous = true;
+    let area = 0;
+    for (let index = 0; index < items.length; index += 1) {
+      if (index > 0 && items[index].x !== right) {
+        contiguous = false;
+        break;
+      }
+      right = items[index].x + items[index].width;
+      area += items[index].width * items[index].height;
+    }
+    if (contiguous && items.length === 3 && (!best || area > best.area)) {
+      best = { items, area };
+    }
+  }
+  if (best) return best.items.map((monitor) => monitor.name);
+  const focused =
+    monitors.find((monitor) => monitor.focused) ??
+    monitors.find((monitor) => monitor.primary) ??
+    monitors[0];
+  return focused ? [focused.name] : [];
+}
+
+function selectedRuleMonitors() {
+  return ruleMonitors.filter((monitor) => ruleSelectedMonitors.has(monitor.name));
+}
+
+function updateRuleResolution() {
+  const width = Number($("#rule-width").value) || 0;
+  const height = Number($("#rule-height").value) || 0;
+  const node = $("#rule-resolution");
+  if (!node) return;
+  node.textContent =
+    width > 0 && height > 0 ? tf("Resolución: {0}×{1}", width, height) : "";
+}
+
+function updateGeometryFromMonitors() {
+  const selected = selectedRuleMonitors();
+  if (!selected.length) return;
+  $("#rule-x").value = Math.min(...selected.map((monitor) => monitor.x));
+  $("#rule-y").value = Math.min(...selected.map((monitor) => monitor.y));
+  $("#rule-width").value = Math.max(
+    ...selected.map((monitor) => monitor.x + monitor.width)
+  ) - Number($("#rule-x").value);
+  $("#rule-height").value = Math.max(
+    ...selected.map((monitor) => monitor.y + monitor.height)
+  ) - Number($("#rule-y").value);
+  updateRuleResolution();
+}
+
+function setRuleGeometry(rule) {
+  $("#rule-x").value = rule.x ?? 0;
+  $("#rule-y").value = rule.y ?? 0;
+  $("#rule-width").value = rule.width ?? 0;
+  $("#rule-height").value = rule.height ?? 0;
+  updateRuleResolution();
+}
+
+function setRuleOptions(rule) {
+  $("#rule-borderless").checked = rule?.borderless !== false;
+  $("#rule-suppress").checked = rule?.suppress_fullscreen !== false;
+  $("#rule-dms-bars").checked = rule?.hide_dms_bars === true;
+  $("#rule-kwin-script").checked = rule?.kwin_script === true;
+}
+
+function renderRuleMonitors() {
+  const box = $("#rule-monitors");
+  if (!box) return;
+  box.innerHTML = "";
+  if (ruleMonitorsError) {
+    const note = document.createElement("span");
+    note.className = "rule-empty";
+    note.textContent = tf(
+      "No se pudieron detectar los monitores: {0}. Introduce la región manualmente.",
+      ruleMonitorsError
+    );
+    box.appendChild(note);
+    return;
+  }
+  if (!ruleMonitors.length) {
+    const note = document.createElement("span");
+    note.className = "rule-empty";
+    note.textContent = t(
+      "Sin monitores detectados; escribe la región manualmente."
+    );
+    box.appendChild(note);
+    return;
+  }
+  for (const monitor of ruleMonitors) {
+    const label = document.createElement("label");
+    label.className = "rule-monitor";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = ruleSelectedMonitors.has(monitor.name);
+    input.addEventListener("change", () => {
+      if (input.checked) ruleSelectedMonitors.add(monitor.name);
+      else ruleSelectedMonitors.delete(monitor.name);
+      updateGeometryFromMonitors();
+      renderRuleNote();
+    });
+    const text = document.createElement("span");
+    const name = document.createElement("strong");
+    name.textContent = monitor.name;
+    const detail = document.createElement("small");
+    detail.textContent = `${monitor.x}, ${monitor.y} · ${monitor.width}×${monitor.height}`;
+    text.append(name, detail);
+    label.append(input, text);
+    box.appendChild(label);
+  }
+}
+
+function updateRuleVisibility() {
+  document.querySelectorAll("#rule-desktop [data-rule-desktop]").forEach((button) => {
+    button.classList.toggle(
+      "active",
+      button.dataset.ruleDesktop === ruleDesktop
+    );
+  });
+  const dmsWrap = $("#rule-dms-wrap");
+  if (dmsWrap) {
+    dmsWrap.hidden = !(ruleDesktop === "hyprland" && ruleSetup?.dms_present);
+  }
+  const scriptWrap = $("#rule-script-wrap");
+  if (scriptWrap) scriptWrap.hidden = ruleDesktop !== "kde";
+  updateRuleResolution();
+}
+
+function renderRuleNote() {
+  const note = $("#rule-note");
+  if (!note || !ruleSetup) return;
+  let text;
+  if (ruleDesktop === "hyprland") {
+    const path = ruleSetup.hyprland_games_path || "~/.config/hypr/etol-games.lua";
+    text = tf(
+      'Se guardará en {0} y se cargará con require("etol-games") desde hyprland.lua. No se modifica ~/.config/hypr/dms/user.lua.',
+      path
+    );
+  } else {
+    const path = ruleSetup.kwin_rules_path || "~/.config/kwinrulesrc";
+    text = tf(
+      "Se guardará en {0}. El script opcional se instala en ~/.local/share/kwin/scripts.",
+      path
+    );
+  }
+  if (ruleSaved(ruleDesktop, ruleCurrentGame())) {
+    text += ` ${t("Ya existe una regla para este simulador; al crear se actualizará.")}`;
+  }
+  note.textContent = text;
+  const button = $("#btn-create-window-rule");
+  if (button) {
+    button.textContent = ruleSaved(ruleDesktop, ruleCurrentGame())
+      ? t("Actualizar regla")
+      : t("Crear regla");
+  }
+}
+
+async function loadRuleMonitors(resetSelection) {
+  try {
+    const result = await call("window_rule_monitors", { desktop: ruleDesktop });
+    ruleMonitors = result.monitors ?? [];
+    ruleMonitorsError = result.error ?? null;
+  } catch (error) {
+    ruleMonitors = [];
+    ruleMonitorsError = error?.message ?? String(error);
+  }
+  const saved = ruleSaved(ruleDesktop, ruleCurrentGame());
+  if (saved) {
+    const available = new Set(ruleMonitors.map((monitor) => monitor.name));
+    ruleSelectedMonitors = new Set(
+      (saved.monitors ?? []).filter((name) => available.has(name))
+    );
+    renderRuleMonitors();
+    setRuleGeometry(saved);
+    setRuleOptions(saved);
+  } else {
+    if (resetSelection) {
+      ruleSelectedMonitors = new Set(defaultRuleMonitors(ruleMonitors));
+    } else {
+      const available = new Set(ruleMonitors.map((monitor) => monitor.name));
+      ruleSelectedMonitors = new Set(
+        [...ruleSelectedMonitors].filter((name) => available.has(name))
+      );
+      if (!ruleSelectedMonitors.size) {
+        ruleSelectedMonitors = new Set(defaultRuleMonitors(ruleMonitors));
+      }
+    }
+    renderRuleMonitors();
+    if (resetSelection) updateGeometryFromMonitors();
+    const game = ruleGameInfo();
+    setRuleOptions({
+      borderless: true,
+      suppress_fullscreen: true,
+      hide_dms_bars: ruleSetup?.dms_present === true,
+      kwin_script:
+        ruleDesktop === "kde" && game?.kwin_script_default === true,
+    });
+  }
+  updateRuleVisibility();
+  renderRuleNote();
+}
+
+async function openWindowRuleDialog() {
+  try {
+    ruleSetup = await call("window_rule_setup");
+  } catch (error) {
+    fail(error);
+    return;
+  }
+  const select = $("#rule-game");
+  select.innerHTML = "";
+  for (const game of ruleSetup.games ?? []) {
+    const option = document.createElement("option");
+    option.value = game.id;
+    option.textContent = `${game.name}${game.installed ? ` · ${t("instalado")}` : ""}`;
+    select.appendChild(option);
+  }
+  const preferred =
+    (ruleSetup.games ?? []).find((game) => game.installed) ??
+    (ruleSetup.games ?? [])[0];
+  if (preferred) select.value = preferred.id;
+  ruleDesktop =
+    ruleSetup.desktop === "kde"
+      ? "kde"
+      : ruleSetup.desktop === "hyprland"
+        ? "hyprland"
+        : ruleSetup.hyprland_available
+          ? "hyprland"
+          : "kde";
+  $("#rule-status").hidden = true;
+  $("#rule-status").classList.remove("error");
+  await loadRuleMonitors(true);
+  const dialog = $("#window-rule-dialog");
+  translateDom(dialog);
+  if (!dialog.open) dialog.showModal();
+}
+
+$("#btn-window-rule").addEventListener("click", () => {
+  openWindowRuleDialog();
+});
+
+$("#rule-desktop").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-rule-desktop]");
+  if (!button || button.dataset.ruleDesktop === ruleDesktop) return;
+  ruleDesktop = button.dataset.ruleDesktop;
+  $("#rule-status").hidden = true;
+  await loadRuleMonitors(true);
+});
+
+$("#rule-game").addEventListener("change", () => {
+  const saved = ruleSaved(ruleDesktop, ruleCurrentGame());
+  if (saved) {
+    const available = new Set(ruleMonitors.map((monitor) => monitor.name));
+    ruleSelectedMonitors = new Set(
+      (saved.monitors ?? []).filter((name) => available.has(name))
+    );
+    renderRuleMonitors();
+    setRuleGeometry(saved);
+    setRuleOptions(saved);
+  } else {
+    if (!selectedRuleMonitors().length) {
+      ruleSelectedMonitors = new Set(defaultRuleMonitors(ruleMonitors));
+      renderRuleMonitors();
+      updateGeometryFromMonitors();
+    }
+    const game = ruleGameInfo();
+    setRuleOptions({
+      borderless: $("#rule-borderless").checked,
+      suppress_fullscreen: $("#rule-suppress").checked,
+      hide_dms_bars: $("#rule-dms-bars").checked,
+      kwin_script:
+        ruleDesktop === "kde" && game?.kwin_script_default === true,
+    });
+  }
+  renderRuleNote();
+  updateRuleVisibility();
+});
+
+for (const selector of ["#rule-x", "#rule-y", "#rule-width", "#rule-height"]) {
+  $(selector).addEventListener("input", updateRuleResolution);
+}
+
+$("#btn-create-window-rule").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  const game = ruleCurrentGame();
+  if (!game) {
+    toast("Elige un simulador", "error");
+    return;
+  }
+  const rule = {
+    game,
+    desktop: ruleDesktop,
+    monitors: [...ruleSelectedMonitors],
+    x: Number($("#rule-x").value) || 0,
+    y: Number($("#rule-y").value) || 0,
+    width: Number($("#rule-width").value) || 0,
+    height: Number($("#rule-height").value) || 0,
+    borderless: $("#rule-borderless").checked,
+    suppress_fullscreen: $("#rule-suppress").checked,
+    hide_dms_bars: ruleDesktop === "hyprland" && $("#rule-dms-bars").checked,
+    kwin_script: ruleDesktop === "kde" && $("#rule-kwin-script").checked,
+  };
+  if (rule.width <= 0 || rule.height <= 0) {
+    toast("Indica un ancho y alto válidos.", "error");
+    return;
+  }
+  const existing = Boolean(ruleSaved(ruleDesktop, game));
+  const status = $("#rule-status");
+  button.disabled = true;
+  busy(button, true);
+  try {
+    const result = await call("save_window_rule", { rule });
+    ruleSetup.rules = (ruleSetup.rules ?? []).filter(
+      (item) =>
+        !(
+          item.desktop === result.rule.desktop &&
+          item.game === result.rule.game
+        )
+    );
+    ruleSetup.rules.push(result.rule);
+    const info = ruleGameInfo(game);
+    const message = tf(
+      existing ? "Regla de {0} actualizada" : "Regla de {0} creada",
+      info?.name ?? game
+    );
+    const lines = [message, tf("Guardado en {0}", result.path)];
+    if (result.script) lines.push(tf("Script de KWin: {0}", result.script));
+    for (const warning of result.warnings ?? []) {
+      lines.push(tf("Aviso: {0}", warning));
+    }
+    status.textContent = lines.join("\n");
+    status.classList.remove("error");
+    status.hidden = false;
+    toast(message, "ok");
+    renderRuleNote();
+  } catch (error) {
+    status.textContent =
+      typeof error === "string" ? error : error?.message ?? String(error);
+    status.classList.add("error");
+    status.hidden = false;
+    fail(error);
+  } finally {
+    button.disabled = false;
+    busy(button, false);
+  }
+});
+
+$("#window-rule-close").addEventListener("click", () => {
+  $("#window-rule-dialog").close();
+});
+
+$("#window-rule-cancel").addEventListener("click", () => {
+  $("#window-rule-dialog").close();
+});
+
+$("#window-rule-dialog").addEventListener("click", (event) => {
+  if (event.target === $("#window-rule-dialog")) {
+    $("#window-rule-dialog").close();
   }
 });
 

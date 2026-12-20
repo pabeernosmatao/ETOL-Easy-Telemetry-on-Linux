@@ -12,6 +12,7 @@ pub mod detect;
 pub mod doctor;
 pub mod envgen;
 pub mod fanatec;
+pub mod hyprland;
 pub mod i18n;
 pub mod kwin;
 pub mod launch;
@@ -24,6 +25,7 @@ pub mod system;
 pub mod usbaccess;
 pub mod util;
 pub mod vdf;
+pub mod window_rules;
 
 /// Limpia variables del runtime del AppImage que rompen a los scripts.
 ///

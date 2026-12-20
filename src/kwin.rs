@@ -74,19 +74,11 @@ fn find_tool(names: &[&str], absolute: &[&str]) -> Option<String> {
     names.iter().find_map(|name| which(name))
 }
 
-fn kwrite(group: &str, key: &str, value: &str) -> Result<()> {
+fn kwrite_file(file: &str, group: &str, key: &str, value: &str) -> Result<()> {
     let tool = find_tool(KWRITE_NAMES, KWRITE_PATHS)
         .context("no se encontro kwriteconfig6/kwriteconfig5")?;
     let output = Command::new(tool)
-        .args([
-            "--file",
-            "kwinrulesrc",
-            "--group",
-            group,
-            "--key",
-            key,
-            value,
-        ])
+        .args(["--file", file, "--group", group, "--key", key, value])
         .output()
         .context("no se pudo ejecutar kwriteconfig")?;
     if !output.status.success() {
@@ -98,10 +90,14 @@ fn kwrite(group: &str, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-fn kread(group: &str, key: &str) -> Option<String> {
+fn kwrite(group: &str, key: &str, value: &str) -> Result<()> {
+    kwrite_file("kwinrulesrc", group, key, value)
+}
+
+fn kread_file(file: &str, group: &str, key: &str) -> Option<String> {
     let tool = find_tool(KREAD_NAMES, KREAD_PATHS)?;
     let output = Command::new(tool)
-        .args(["--file", "kwinrulesrc", "--group", group, "--key", key])
+        .args(["--file", file, "--group", group, "--key", key])
         .output()
         .ok()?;
     if !output.status.success() {
@@ -109,6 +105,54 @@ fn kread(group: &str, key: &str) -> Option<String> {
     }
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (!text.is_empty()).then_some(text)
+}
+
+fn kread(group: &str, key: &str) -> Option<String> {
+    kread_file("kwinrulesrc", group, key)
+}
+
+/// Lee una clave de un fichero de configuracion de KDE (`kwinrulesrc`, `kwinrc`).
+pub fn get_value(file: &str, group: &str, key: &str) -> Option<String> {
+    kread_file(file, group, key)
+}
+
+/// Escribe una clave en un fichero de configuracion de KDE.
+pub fn set_value(file: &str, group: &str, key: &str, value: &str) -> Result<()> {
+    kwrite_file(file, group, key, value)
+}
+
+/// Borra una clave de un fichero de configuracion de KDE.
+pub fn delete_value(file: &str, group: &str, key: &str) -> Result<()> {
+    let tool = find_tool(KWRITE_NAMES, KWRITE_PATHS)
+        .context("no se encontro kwriteconfig6/kwriteconfig5")?;
+    let output = Command::new(tool)
+        .args(["--file", file, "--group", group, "--key", key, "--delete"])
+        .output()
+        .context("no se pudo ejecutar kwriteconfig")?;
+    if !output.status.success() {
+        bail!(
+            "kwriteconfig --delete fallo: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// Ejecuta una llamada a qdbus contra KWin.
+pub fn qdbus(args: &[&str]) -> Result<String> {
+    let tool = find_tool(QDBUS_NAMES, QDBUS_PATHS)
+        .context("no se encontro qdbus6/qdbus-qt6/qdbus")?;
+    let output = Command::new(tool)
+        .args(args)
+        .output()
+        .context("no se pudo ejecutar qdbus")?;
+    if !output.status.success() {
+        bail!(
+            "qdbus fallo: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// Hay una sesion KWin viva a la que pedirle la recarga.
@@ -124,19 +168,7 @@ pub fn available() -> bool {
 }
 
 fn reconfigure() -> Result<()> {
-    let tool = find_tool(QDBUS_NAMES, QDBUS_PATHS)
-        .context("no se encontro qdbus6/qdbus-qt6/qdbus")?;
-    let output = Command::new(tool)
-        .args(["org.kde.KWin", "/KWin", "reconfigure"])
-        .output()
-        .context("no se pudo recargar KWin")?;
-    if !output.status.success() {
-        bail!(
-            "KWin no recargo la configuracion: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(())
+    qdbus(&["org.kde.KWin", "/KWin", "reconfigure"]).map(|_| ())
 }
 
 fn ensure_order() -> Result<()> {
