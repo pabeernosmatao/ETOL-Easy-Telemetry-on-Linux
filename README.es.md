@@ -81,6 +81,10 @@ ETOL detecta tus juegos, prepara SimHub (y CrewChief) y lo lanza todo con un cli
 
 *Pestaña Aplicaciones: SimHub y CrewChief, FFB-HUB, DC Pedals y los perfiles por juego del Fanatec CSL DD, con la botella de ETOL y las rutas.*
 
+<img src="docs/capturas/perfiles.png" width="820" alt="Perfiles de monitores en ETOL">
+
+*Perfiles de monitores: elige los entornos compatibles y las pantallas que se encienden en cada perfil, con el mapa real de monitores.*
+
 <img src="docs/capturas/dispositivos.png" width="820" alt="Pestaña de dispositivos de ETOL">
 
 *Pestaña Dispositivos: acceso USB, DC Pedals, Fanatec CSL DD y HF8, con sus interruptores y etiquetas de estado.*

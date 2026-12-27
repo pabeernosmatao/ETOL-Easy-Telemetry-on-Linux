@@ -80,6 +80,10 @@ with one click.
 
 *Applications: SimHub and CrewChief, FFB-HUB, DC Pedals and the Fanatec CSL DD per-game profiles, with the ETOL bottle and paths.*
 
+<img src="docs/capturas/perfiles.png" width="820" alt="ETOL monitor profiles">
+
+*Monitor profiles: choose the supported environments and the screens turned on in each profile, with the real screen map.*
+
 <img src="docs/capturas/dispositivos.png" width="820" alt="ETOL devices tab">
 
 *Devices: USB access, DC Pedals, Fanatec CSL DD and HF8, with their switches and status tags.*
