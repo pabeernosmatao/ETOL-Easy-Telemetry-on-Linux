@@ -28,6 +28,7 @@
       <nav class="tabs" aria-label="Secciones">
         <button class="tab active" data-tab="juegos">Juegos</button>
         <button class="tab" data-tab="aplicaciones">Aplicaciones</button>
+        <button class="tab" data-tab="monitores">Monitores</button>
         <button class="tab" data-tab="dispositivos">Dispositivos</button>
         <button class="tab" data-tab="diagnostico">Diagnóstico</button>
         <button class="tab" data-tab="opciones">Opciones</button>
@@ -40,7 +41,7 @@
             <div class="section-head-actions">
               <span class="hint">El puente solo lee: no escribe en el juego</span>
               <button class="btn ghost" id="btn-display-config">
-                <span class="icon">▣</span> Configuración de pantallas
+                <span class="icon">▣</span> Parámetros Steam
               </button>
               <button class="btn ghost" id="btn-window-rule">
                 <span class="icon">▤</span> Reglas de ventanas
@@ -101,6 +102,50 @@
             </summary>
             <div id="dcpedals-card"></div>
           </details>
+        </section>
+
+        <section class="panel" data-panel="monitores" hidden>
+          <p class="panel-intro">Aquí puedes crear perfiles de monitores: cada perfil elige qué pantallas se encienden y apaga el resto. Pulsa un perfil para aplicarlo desde su tarjeta o desde la bandeja; crea uno con «Nuevo perfil» y edítalo cuando quieras. Los perfiles se guardan por monitor (UUID/EDID), así que siguen funcionando aunque cambies de cable. En Opciones → Monitores tienes la numeración, la reconfiguración y los ajustes del escritorio.</p>
+          <section class="card monitor-overview">
+            <div class="panel-head">
+              <div class="monitor-heading">
+                <h2>Pantallas detectadas</h2>
+                <span class="option-help" id="monitor-summary" data-no-i18n>—</span>
+              </div>
+              <div class="panel-actions inline">
+                <button class="btn ghost" id="btn-monitor-refresh" title="Volver a leer las pantallas">
+                  <span class="icon">↻</span> Actualizar
+                </button>
+                <button class="btn ghost" id="btn-monitor-toggle" title="Mostrar u ocultar el mapa">
+                  Ocultar mapa
+                </button>
+                <button class="btn ghost" id="btn-monitor-hidden" aria-expanded="false" hidden>
+                  Mostrar ocultos
+                </button>
+                <button class="btn" id="btn-monitor-new" title="Crear un perfil de monitores">
+                  <span class="icon">＋</span> Nuevo perfil
+                </button>
+              </div>
+            </div>
+            <div class="monitor-error" id="monitor-error" hidden data-no-i18n></div>
+            <div id="monitor-map-wrap">
+              <div class="screen-map" id="monitor-map"></div>
+              <div class="monitor-legend">
+                <span><i class="legend-dot on"></i> Encendida</span>
+                <span><i class="legend-dot off"></i> Apagada</span>
+                <span class="monitor-active">Perfil activo: <strong id="monitor-active-name">Ninguno</strong></span>
+              </div>
+            </div>
+          </section>
+
+          <div class="monitor-empty" id="monitor-empty" hidden>
+            <span class="monitor-empty-icon">▣</span>
+            <h3>Todavía no hay perfiles</h3>
+            <p>Crea tu primer perfil eligiendo las pantallas que quieres encender.</p>
+            <button class="btn" id="btn-monitor-first">Crear mi primer perfil</button>
+          </div>
+
+          <div id="monitor-profiles"></div>
         </section>
 
         <section class="panel" data-panel="dispositivos" hidden>
@@ -326,7 +371,7 @@
                     juegas. En Hyprland abre ETOL, SimHub y CrewChief como ventanas flotantes
                     normales: al pulsar el simulador quedan detrás del juego, pero puedes
                     traerlas al frente o moverlas de pantalla con normalidad; los dashboards de
-                    SimHub quedan siempre encima. En otros escritorios no está disponible.
+                    SimHub quedan siempre encima. En niri el soporte de dashboards y overlays sobre el juego es experimental. En otros escritorios no está disponible.
                   </div>
                 </div>
                 <label class="switch small" title="Aplicar las reglas de ventana de los dashboards mientras juegas">
@@ -341,6 +386,54 @@
                   <code class="option-path" id="opt-logs-path">—</code>
                 </div>
                 <button class="btn ghost" data-open="logs">Abrir</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" id="monitor-options">
+            <div class="panel-head">
+              <h2>Monitores</h2>
+              <span class="tag" id="monitor-options-backend" data-no-i18n>—</span>
+            </div>
+            <div class="options">
+              <div class="option-row">
+                <div class="option-main">
+                  <div class="option-label">Mantener el último perfil entre entornos</div>
+                  <div class="option-help">
+                    Al iniciar sesión se restaura el último perfil aplicado, aunque se eligiera en otro escritorio. Desactívalo para que cada entorno recuerde su propio último perfil.
+                  </div>
+                </div>
+                <label class="switch small" title="Compartir el último perfil entre entornos">
+                  <input type="checkbox" id="opt-share-last-profile" />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </label>
+              </div>
+              <div class="option-row">
+                <div class="option-main">
+                  <div class="option-label">Reasignar numeración</div>
+                  <div class="option-help">
+                    Recalcula los números según la posición actual. Enciende todas las pantallas antes de hacerlo.
+                  </div>
+                </div>
+                <button class="btn ghost" id="btn-monitor-renumber">Reasignar</button>
+              </div>
+              <div class="option-row">
+                <div class="option-main">
+                  <div class="option-label">Reconfigurar pantallas</div>
+                  <div class="option-help">
+                    Vuelve a aplicar la configuración actual de pantallas. Útil si los colores se ven mal o la imagen queda rara tras iniciar sesión.
+                  </div>
+                </div>
+                <button class="btn ghost" id="btn-monitor-reconfigure">Reconfigurar</button>
+              </div>
+              <div class="option-row">
+                <div class="option-main">
+                  <div class="option-label" id="monitor-settings-label">Configuración de pantallas del escritorio</div>
+                  <div class="option-help" id="monitor-settings-help">
+                    Abre el panel de pantallas del entorno (KDE Plasma, Hyprland, GNOME o niri).
+                  </div>
+                </div>
+                <button class="btn ghost" id="btn-monitor-settings">Abrir</button>
               </div>
             </div>
           </section>
@@ -372,7 +465,7 @@
 
     <dialog class="modal extras-modal display-config" id="display-config">
       <div class="modal-head">
-        <h3>Configuración de pantallas</h3>
+        <h3>Parámetros Steam</h3>
         <button class="link" id="display-config-close">cerrar</button>
       </div>
       <div class="display-body">
@@ -571,6 +664,7 @@
           <div class="segmented" id="rule-desktop">
             <button class="seg" data-rule-desktop="kde">KDE Plasma</button>
             <button class="seg" data-rule-desktop="hyprland">Hyprland</button>
+            <button class="seg" data-rule-desktop="niri">niri</button>
           </div>
         </div>
         <div class="display-row" id="rule-monitor-row">
@@ -587,19 +681,33 @@
         </div>
         <div class="display-row rule-options">
           <span class="display-label">Opciones</span>
-          <label class="rule-check"><input type="checkbox" id="rule-borderless" /> <span>Sin bordes</span></label>
+          <label class="rule-check" id="rule-borderless-wrap"><input type="checkbox" id="rule-borderless" /> <span>Sin bordes</span></label>
           <label class="rule-check"><input type="checkbox" id="rule-suppress" /> <span>Evitar pantalla completa</span></label>
           <label class="rule-check" id="rule-dms-wrap"><input type="checkbox" id="rule-dms-bars" /> <span>Ocultar barra y dock de DMS</span></label>
           <label class="rule-check" id="rule-script-wrap"><input type="checkbox" id="rule-kwin-script" /> <span>Script de KWin para reafirmar la ventana</span></label>
         </div>
-        <p class="display-note">Las reglas de ventana para simuladores están en beta: pueden cambiar en próximas versiones. Las de dashboards no.</p>
+        <p class="display-note">Las reglas de ventana para simuladores están en beta: pueden cambiar en próximas versiones. Las de dashboards son estables en KDE/Hyprland; en niri los dashboards y overlays sobre el juego son experimentales.</p>
         <p class="display-note" id="rule-note" data-no-i18n></p>
         <p class="rule-status" id="rule-status" hidden data-no-i18n></p>
         <div class="display-actions">
+          <button class="btn ghost danger" id="btn-delete-window-rule" hidden>Borrar regla</button>
           <button class="btn ghost" id="window-rule-cancel">Cancelar</button>
           <button class="btn" id="btn-create-window-rule">Crear regla</button>
         </div>
       </div>
+    </dialog>
+
+    <dialog class="modal monitor-dialog" id="monitor-dialog">
+      <div class="monitor-dialog-head">
+        <div>
+          <span class="monitor-kicker">Perfil</span>
+          <h3 id="monitor-dialog-title">Nuevo perfil</h3>
+          <p id="monitor-dialog-subtitle"></p>
+        </div>
+        <button class="link" id="monitor-dialog-close">cerrar</button>
+      </div>
+      <div class="monitor-dialog-body" id="monitor-dialog-body"></div>
+      <div class="modal-actions monitor-dialog-actions" id="monitor-dialog-actions"></div>
     </dialog>
 
     <div class="toast" id="toast" data-no-i18n></div>

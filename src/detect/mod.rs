@@ -320,6 +320,9 @@ pub fn detect() -> Config {
         cfg.ui = prev.ui.clone();
         // Los perfiles del volante no se pierden al redetectar.
         cfg.fanatec = prev.fanatec.clone();
+        // Los perfiles de monitores tampoco se pierden al redetectar (ni
+        // cuando el arranque vuelve a detectar juegos automaticamente).
+        cfg.monitors = prev.monitors.clone();
     }
     if cfg.system.detected.is_empty() || cfg.system.kind == "unknown" {
         cfg.system = crate::system::detect();

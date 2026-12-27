@@ -240,7 +240,7 @@
               stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <span>ETOL</span>
-      <span class="badge">versió 0.6.0</span>
+      <span class="badge">versió 0.7.0</span>
     </div>
     <h1>Guia d'<span class="grad">ús</span></h1>
     <p class="lead">
@@ -298,8 +298,8 @@
   <code>rpm-ostree upgrade</code>.</p>
 
   <h3>Obrir l'AppImage</h3>
-  <pre><code>chmod +x ETOL-0.6.0-linux-x86_64-portable.AppImage
-./ETOL-0.6.0-linux-x86_64-portable.AppImage</code></pre>
+  <pre><code>chmod +x ETOL-0.7.0-linux-x86_64-portable.AppImage
+./ETOL-0.7.0-linux-x86_64-portable.AppImage</code></pre>
   <p class="small muted">La variant <strong>portable</strong> usa el WebKit del
   sistema i necessita <code>libwebkit2gtk-4.1</code> i <code>libgtk-3</code>. La
   variant <strong>full</strong> ho porta tot dins i demana glibc 2.44 o
@@ -337,6 +337,7 @@
     <tbody>
       <tr><td><strong>Jocs</strong></td><td>Una fitxa per simulador instal·lat: estat, port, prefix, botons de llançar/apps i l'engranatge de configuració.</td></tr>
       <tr><td><strong>Aplicacions</strong></td><td>SimHub i CrewChief, FFB-HUB, DC Pedals i la fitxa del Fanatec CSL DD amb un desplegable per joc instal·lat, l'ampolla triada i les rutes.</td></tr>
+      <tr><td><strong>Pantalles</strong></td><td>Pantalles detectades amb la seua distribució real, perfils de monitors i perfil actiu.</td></tr>
       <tr><td><strong>Dispositius</strong></td><td>Accés USB, DC Pedals, Fanatec CSL DD (interruptor i regla udev) i el pad HF8, amb el seu estat, el port COM i l'enllaç dins de l'ampolla.</td></tr>
       <tr><td><strong>Diagnòstic</strong></td><td>Comprovacions amb l'arranjament exacte al costat: payload, permisos, scripts, ports, Python… Inclou el port 8888 i el botó per obrir-lo només a la xarxa local.</td></tr>
       <tr><td><strong>Opcions</strong></td><td>Arrencada amb el sistema, idioma, vigilància automàtica, apps per joc, dashboards, logs, USB i configuració de pantalles.</td></tr>
@@ -404,8 +405,28 @@
   <p>En sortir d'ETOL (safata → Sortir, Alt+F4 o tancar la finestra si no hi ha
   safata) s'aturen els ponts, es tanquen les apps que va obrir ETOL i es
   desactiven les regles de finestra dels dashboards.</p>
-  <h3>Configuració de pantalles</h3>
-  <p>El botó <strong>Configuració de pantalles</strong> genera la línia de
+  <h3>Monitors i perfils de pantalla</h3>
+  <p>La pestanya <strong>Pantalles</strong> mostra la distribució real dels
+  monitors i permet crear perfils per encendre només els que vulguis. Els
+  perfils es desen per identificador estable (UUID/EDID), així que continuen
+  funcionant encara que canvies de port, i s'apliquen des de la fitxa o des de
+  <strong>safata → Pantalles</strong>, que llista només els perfils de
+  l'escriptori actiu ordenats per ús.</p>
+  <p>Cada perfil indica en quins escriptoris està disponible (KDE Plasma,
+  Hyprland, GNOME o niri). Si no està habilitat per a l'escriptori actual
+  apareix a <strong>Mostra ocults</strong>, marcat com a <strong>Ocult</strong>;
+  en aplicar-lo allà s'habilita per a aquest entorn (amb un sufix si el nom
+  xoca amb un altre) i els IDs de pantalla es tradueixen entre escriptoris
+  mitjançant l'EDID del monitor. A <strong>Opcions → Pantalles</strong> pots
+  mantindre l'últim perfil compartit entre entorns (activat per defecte),
+  reassignar la numeració, reconfigurar les pantalles o obrir els ajustos de
+  l'escriptori, que s'adapten a l'entorn actual.</p>
+  <p>Funciona a KDE Plasma (<code>kscreen-doctor</code>), Hyprland
+  (<code>hyprctl</code>), GNOME (Mutter) i niri (<code>niri msg</code>). Si
+  ETOL arrenca amb el sistema, es torna a aplicar l'últim perfil en iniciar
+  sessió; a Hyprland i niri també després de recarregar la seua configuració.</p>
+  <h3>Paràmetres Steam</h3>
+  <p>El botó <strong>Paràmetres Steam</strong> genera la línia de
   llançament per a Steam. A més de Gamescope, resolució, freqüència i extras,
   pots triar un wrapper de <strong>GameMode</strong>:</p>
   <ul>
@@ -428,20 +449,46 @@
   <h3>Regles de finestra per a simuladors (beta)</h3>
   <div class="note"><strong>Beta:</strong> l'assistent de regles de finestra per a
   simuladors està en proves; pot canviar en properes versions. Les regles dels
-  dashboards no estan en beta.</div>
+  dashboards són estables a KDE Plasma i Hyprland. A <strong>niri</strong>, els
+  dashboards i overlays sobre el joc són <strong>beta/experimental</strong>: els
+  overlays poden no mostrar-se i SimHub pot tenir problemes en tancar.</div>
   <p>El botó <strong>Regles de finestres</strong>, al costat de Configuració de
   pantalles, obre un assistent per triar el <strong>simulador</strong>,
-  l'escriptori (<strong>Hyprland</strong> o <strong>KDE Plasma</strong>), els
-  monitors que formen la zona de joc i la geometria (X, Y, ample i alt). Si hi
-  ha un quart monitor, només entra a la regla si marques la seva casella. També
-  pots ajustar la regió a mà.</p>
+  l'escriptori (<strong>Hyprland</strong>, <strong>KDE Plasma</strong> o
+  <strong>niri</strong>), els monitors que formen la zona de joc i la geometria
+  (X, Y, ample i alt). Si hi ha un quart monitor, només entra a la regla si
+  marques la seva casella. També pots ajustar la regió a mà. A niri no es tria
+  la regió (geometria): una finestra no pot abastar diversos monitors; marca el
+  monitor del joc.</p>
   <p>Les opcions permeten obrir la finestra sense vores, evitar la pantalla
   completa, amagar la barra i el dock de DMS mentre juga (Hyprland) i instal·lar
   un script de reforç de KWin. A Hyprland es desa a
   <code>~/.config/hypr/etol-games.lua</code> i es carrega amb
   <code>require("etol-games")</code> des de <code>hyprland.lua</code>; no es toca
   <code>~/.config/hypr/dms/user.lua</code>. A KDE s'escriu a
-  <code>~/.config/kwinrulesrc</code>.</p>
+  <code>~/.config/kwinrulesrc</code>. A niri es desa a
+  <code>~/.config/niri/etol-games.kdl</code> i es carrega amb
+  <code>include</code> des de <code>config.kdl</code>: lleva la vora/focus ring
+  i les cantonades arrodonides del simulador, l'obre maximitzat al monitor marcat (si n'hi
+  ha un) i evita que òbriga o es quede en pantalla completa. Marca el monitor
+  del joc a la regla: si el perfil de monitors actiu
+  deixa un altre monitor encès lliure, ETOL escriu regles
+  <code>open-on-output</code> perquè niri òbriga SimHub i CrewChief directament
+  al primer lliure, sense moure finestres ni canviar el focus. El suport de
+  dashboards i overlays sobre el joc a niri és <strong>beta/experimental</strong>:
+  els overlays poden no mostrar-se i SimHub pot tenir problemes en tancar. Si no
+  n'hi ha cap, es queden on eren. A més, si el
+  simulador està configurat en mode finestra, ETOL el torna a finestra quan
+  demana pantalla completa després d'obrir-se. La barra superior és una superfície layer-shell del shell i no es pot
+  amagar amb una regla de finestra de niri: configura'n l'auto-amagat a la teva
+  shell (per exemple, a DMS).</p>
+  <p>A <strong>KDE Plasma</strong> i <strong>Hyprland</strong> també s'usa el
+  monitor marcat a la regla del simulador (i a Hyprland, a més, el monitor real
+  de la seva finestra) per obrir SimHub i CrewChief al primer monitor lliure del
+  perfil actiu. A KDE les regles de col·locació de KWin només estan actives
+  mentre hi ha un simulador en marxa; s'apliquen en obrir les finestres (després
+  es poden moure) i les regles desades s'actualitzen en arrencar ETOL, inclòs el
+  bloqueig de pantalla completa a Wayland per a jocs com RaceRoom.</p>
 </section>
 
 <section id="instalacion">
@@ -507,13 +554,14 @@
 <section id="escritorio">
   <h2><span class="num">07</span>Escriptori: què funciona a cada un</h2>
   <p>L'aplicació, la detecció, els ponts i SimHub/CrewChief funcionen a
-  qualsevol escriptori. El que depèn de l'escriptori són els dashboards sobre el
-  joc i la icona de safata.</p>
+  qualsevol escriptori. El que depèn de l'escriptori són els perfils de
+  monitors, els dashboards sobre el joc i la icona de safata.</p>
   <table>
     <thead><tr><th>Funció</th><th>KDE Plasma</th><th>Hyprland</th><th>GNOME</th><th>niri / altres Wayland</th></tr></thead>
     <tbody>
       <tr><td>App, detecció i telemetria</td><td class="yes">Sí</td><td class="yes">Sí</td><td class="yes">Sí</td><td class="yes">Sí</td></tr>
-      <tr><td>Dashboards sobre el joc</td><td class="yes">Sí, amb regla de KWin</td><td class="yes">Sí, amb regles de Hyprland</td><td class="no">No</td><td class="no">No</td></tr>
+      <tr><td>Perfils de monitors</td><td class="yes">Sí, amb <code>kscreen-doctor</code></td><td class="yes">Sí, amb <code>hyprctl</code></td><td class="yes">Sí, amb Mutter</td><td class="yes">Sí, amb <code>niri msg</code></td></tr>
+      <tr><td>Dashboards sobre el joc</td><td class="yes">Sí, amb regla de KWin</td><td class="yes">Sí, amb regles de Hyprland</td><td class="no">No</td><td class="maybe">Beta/experimental (sense overlay)</td></tr>
       <tr><td>Cal gamescope?</td><td class="yes">No: funciona amb o sense gamescope</td><td class="yes">No</td><td class="maybe">No aplica</td><td class="maybe">No aplica</td></tr>
       <tr><td>Icona de safata</td><td class="yes">Nativa</td><td class="maybe">Amb una barra que tingui safata</td><td class="maybe">Amb l'extensió AppIndicator</td><td class="maybe">Amb una barra que tingui safata</td></tr>
       <tr><td>Tancar a la safata</td><td class="yes">Sí</td><td class="maybe">Amb la barra</td><td class="maybe">Amb l'extensió</td><td class="maybe">Amb la barra</td></tr>
@@ -531,9 +579,14 @@
     del joc. La finestra de LMU
     s'adapta a tres monitors contigus o al monitor actiu en una sola pantalla.
     ETOL detecta l'escriptori i tria les regles de KWin o de Hyprland. Les regles de
-    finestra per a simuladors estan en beta (les de dashboards no). GNOME i niri
-    no implementen aquestes regles, així que allà ETOL ofereix telemetria i apps,
-    però no l'overlay.
+    finestra per a simuladors estan en beta (les de dashboards són estables a
+    KDE/KWin i Hyprland). A <strong>niri</strong> el suport de dashboards i
+    overlays sobre el joc és <strong>beta/experimental</strong>: els overlays
+    poden no mostrar-se i SimHub pot tenir problemes en tancar; la resta de
+    regles de niri lleven la vora i les cantonades arrodonides i eviten la
+    pantalla completa, però no poden abastar diversos monitors; la barra superior
+    s'amaga des de la shell. GNOME no implementa aquestes regles, així que allà
+    ETOL ofereix telemetria i apps, però no l'overlay.
   </div>
   <p class="small muted">A GNOME, sense l'extensió «AppIndicator and
   KStatusNotifierItem Support» no hi ha safata: ETOL obre igual i ho avisa al
@@ -568,15 +621,26 @@
   <code>uaccess</code>; si ja existeix una regla vàlida (per exemple
   <code>70-fanatec-hidraw.rules</code>), la detecta i no la duplica.</p>
 
+  <h3>SET actiu (en viu)</h3>
+  <p>La fitxa <strong>SET actiu (en viu)</strong> d'<strong>Aplicacions → Fanatec
+  CSL DD</strong> mostra els valors reals del SET actiu del volant. S'actualitza
+  quan canvies un ajust al mateix volant i els seus lliscadors escriuen el canvi
+  immediatament al volant; recorda si la vas deixar oberta o tancada. També pots
+  moure els lliscadors amb la <strong>roda del ratolí</strong> en passos de 5 (o
+  de 10 a <code>SEN</code>, <code>brF</code> i <code>FEI</code>, que el
+  controlador arrodoneix a múltiples de 10). Les escriptures al volant
+  s'espacien i es verifiquen per no perdre canvis en aplicar un perfil complet.</p>
+
   <h3>Perfils per joc</h3>
   <p>A <strong>Aplicacions → Fanatec CSL DD</strong> cada joc instal·lat té el
-  seu propi desplegable amb els ajustos del SET actiu: <code>SEN</code>,
+  seu propi desplegable amb els ajustos desats del perfil: <code>SEN</code>,
   <code>FF</code>, <code>FEI</code>, <code>FOR</code>, <code>SPR</code>,
   <code>DPR</code>, <code>NDP</code>, <code>NFR</code>, <code>NIN</code>,
   <code>INT</code>, <code>FFS</code>, <code>FUL</code>, <code>SHO</code>,
   <code>BLI</code>, <code>brF</code>, <code>ACP</code>, <code>DRI</code> i
   <code>advanced_mode</code>. Els canvis es desen per joc a
-  <code>[fanatec.profiles.&lt;joc&gt;]</code>.</p>
+  <code>[fanatec.profiles.&lt;joc&gt;]</code> i també s'apliquen en viu al
+  volant.</p>
   <ul>
     <li><strong>Desa el perfil</strong>: obre el diàleg per triar on desar un
         <code>.ini</code> llegible amb els valors actuals del volant. També
@@ -589,9 +653,13 @@
         ajustos.</li>
     <li>Sense perfil, els lliscadors mostren els valors actuals i l'etiqueta
         <strong>Sense perfil</strong>; el primer canvi crea un perfil complet.</li>
+    <li><strong>Carrega al volant</strong> aplica el perfil desat al SET actiu;
+        <strong>Copia del volant</strong> copia els valors actuals al perfil del
+        joc.</li>
     <li>En llançar el joc des d'ETOL (o en aixecar el pont la vigilància
-        automàtica), ETOL aplica el perfil abans de l'script del joc. S'aplica al
-        <strong>SET actiu</strong>; ETOL no canvia de SET ni toca el firmware.</li>
+        automàtica), ETOL aplica el perfil abans de l'script del joc, espaiant i
+        verificant cada escriptura. S'aplica al <strong>SET actiu</strong>; ETOL
+        no canvia de SET ni toca el firmware.</li>
   </ul>
   <p class="small muted"><code>SLOT</code> i <code>RESET</code> no s'exposen des
   d'ETOL.</p>
@@ -625,6 +693,7 @@
   <ul>
     <li><strong>Mostra la finestra</strong> (o clic esquerre a la icona).</li>
     <li>Un submenú per simulador amb <strong>Llança</strong> i <strong>Atura-ho tot</strong>.</li>
+    <li>Un submenú <strong>Pantalles</strong> només amb els perfils de l'escriptori actiu, ordenats per ús i amb marca a l'actiu.</li>
     <li><strong>Aplicacions</strong>: obrir o tancar CrewChief i SimHub.</li>
     <li><strong>Sortir</strong>: ho atura tot i tanca ETOL.</li>
   </ul>
@@ -750,6 +819,7 @@
       <tr><td>Ampolles, runners i prefixos</td><td><code>~/.var/app/com.usebottles.bottles/</code></td></tr>
       <tr><td>Descàrregues d'instal·ladors</td><td><code>~/Descargas/ETOL/</code></td></tr>
       <tr><td>Perfils Fanatec</td><td><code>~/.config/etol/config.toml</code> (<code>[fanatec.profiles.&lt;joc&gt;]</code>)</td></tr>
+      <tr><td>Perfils de monitors</td><td><code>~/.config/etol/config.toml</code> (<code>[monitors]</code>) i <code>~/.config/etol/state/monitors-map.json</code></td></tr>
       <tr><td>Regles udev de maquinari</td><td><code>/etc/udev/rules.d/70-etol-dcpedals.rules</code> i <code>70-etol-fanatec.rules</code></td></tr>
     </tbody>
   </table>
@@ -763,7 +833,7 @@
 
 <footer>
   <div class="wrap">
-    <span>ETOL · Easy Telemetry On Linux · 0.6.0 · MIT</span>
+    <span>ETOL · Easy Telemetry On Linux · 0.7.0 · MIT</span>
     <span>
       <a href="https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux">GitHub</a> ·
       <a href="https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux/blob/main/README.es.md">README</a> ·

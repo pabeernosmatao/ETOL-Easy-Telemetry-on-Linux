@@ -1,6 +1,6 @@
 # ETOL · User guide
 
-**English** · [Español](GUIA.md) · Version 0.6.0
+**English** · [Español](GUIA.md) · Version 0.7.0
 
 Everything ETOL does, how to set up SimHub and CrewChief from scratch and how
 to get the most out of each simulator.
@@ -64,8 +64,8 @@ re-detect it after an `rpm-ostree upgrade`.
 ### Opening the AppImage
 
 ```bash
-chmod +x ETOL-0.6.0-linux-x86_64-portable.AppImage
-./ETOL-0.6.0-linux-x86_64-portable.AppImage
+chmod +x ETOL-0.7.0-linux-x86_64-portable.AppImage
+./ETOL-0.7.0-linux-x86_64-portable.AppImage
 ```
 
 The **portable** build uses the system WebKit and needs `libwebkit2gtk-4.1` and
@@ -94,6 +94,7 @@ step 5 says.
 |---|---|
 | **Games** | One card per installed simulator: state, port, prefix, launch/app buttons and the configuration gear. |
 | **Applications** | SimHub and CrewChief, FFB-HUB, DC Pedals and the Fanatec CSL DD card with one collapsible section per installed game, the selected bottle and the paths. |
+| **Screens** | Detected displays with their real layout, monitor profiles to turn groups of screens on and off, and the active profile. |
 | **Devices** | USB access, DC Pedals, Fanatec CSL DD (switch and udev rule) and the HF8 pad, with their state, COM port and the link inside the bottle. |
 | **Diagnostics** | Checks with the exact fix next to them, including port 8888 and the button to open it to the local network only. |
 | **Options** | Start with the system, language, automatic watchdog, per-game apps, dashboards, logs, USB and displays. |
@@ -155,9 +156,37 @@ keeps it in the background.
 When you exit ETOL it stops the bridges, closes the apps it opened and disables
 the window rules used by the dashboards.
 
-### Display configuration
+### Monitor profiles
 
-The **Display configuration** button generates the Steam launch line. Besides
+The **Screens** tab (called **Monitores** in Spanish and **Pantalles** in
+Catalan) shows your monitors with their real layout and lets you create profiles
+to turn on only the ones you want at any time. Profiles are stored by the stable
+monitor identifier (UUID/EDID), so they keep working if you move a cable to
+another port.
+
+Apply a profile from its card or from **tray → Screens**. Selected screens are
+re-packed without gaps while keeping their rows, and the tray lists only the
+profiles for the active desktop, ordered by usage. Each profile states which
+desktops it is available on (KDE Plasma, Hyprland, GNOME or niri). Profiles not
+enabled for the current desktop appear under **Show hidden**, marked as
+**Hidden**; applying one there enables it for that environment (adding a suffix
+if the name collides), and screen IDs are translated across desktops using the
+monitor EDID.
+
+**Options → Screens** contains **Keep the last profile across environments**,
+**Renumber**, **Reconfigure screens** and **Desktop display settings**, adapted
+to the current environment. With the shared last profile option enabled (the
+default), login restores the last applied profile even if it was chosen on
+another desktop; turn it off so each environment remembers its own.
+
+It works on **KDE Plasma** (`kscreen-doctor`), **Hyprland** (`hyprctl`),
+**GNOME** (Mutter) and **niri** (`niri msg`). If ETOL starts with the session
+after you applied a profile, it is applied again at login; on Hyprland and niri
+it is also re-applied after their configuration is reloaded.
+
+### Steam parameters
+
+The **Steam parameters** button generates the Steam launch line. Besides
 Gamescope, resolution, refresh rate and extras, you can choose a **GameMode**
 wrapper:
 
@@ -178,13 +207,17 @@ Without Gamescope, that combination does not work well.
 ### Window rules for simulators (beta)
 
 > **Beta:** the simulator window-rule wizard is a work in progress and may
-> change in future versions. Dashboard rules are not in beta.
+> change in future versions. Dashboard rules are stable on KDE Plasma and
+> Hyprland. On **niri**, dashboards and overlays over the game are
+> **beta/experimental**: overlays may not appear and SimHub may have shutdown
+> issues.
 
-The **Window rules** button next to Display settings opens a wizard to choose
-the **simulator**, the desktop (**Hyprland** or **KDE Plasma**), the monitors
-that form the play area and the geometry (X, Y, width and height); you can also
-edit the region by hand. If there is a fourth monitor, it only joins the rule
-when you tick its box.
+The **Window rules** button next to Steam parameters opens a wizard to choose
+the **simulator**, the desktop (**Hyprland**, **KDE Plasma** or **niri**), the
+monitors that form the play area and the geometry (X, Y, width and height); you
+can also edit the region by hand. If there is a fourth monitor, it only joins
+the rule when you tick its box. On niri the region (geometry) is not chosen: a
+window cannot span several monitors; tick the game monitor.
 
 The options let you open the window borderless, prevent the game from switching
 to fullscreen, hide the DMS bar and dock while playing (Hyprland) and install a
@@ -195,6 +228,28 @@ with `require("etol-games")` from `hyprland.lua`. It works with any Hyprland Lua
 configuration and **does not modify** `~/.config/hypr/dms/user.lua`. On **KDE
 Plasma** it is written to `~/.config/kwinrulesrc`; if the script is enabled, it
 is installed under `~/.local/share/kwin/scripts/`.
+On **niri** the rule is saved to `~/.config/niri/etol-games.kdl` and loaded with
+`include` from `config.kdl`: it removes the simulator's border/focus ring and
+rounded corners, opens it maximized on the selected monitor (if one is ticked) and
+prevents it from opening or staying fullscreen. Tick the game monitor in the
+rule: if the active monitor profile leaves another enabled monitor free,
+ETOL writes `open-on-output` rules so niri opens SimHub and CrewChief directly on
+the first free one, without moving windows or changing focus. Dashboard and
+overlay support over the game on niri is **beta/experimental**: overlays may
+not appear and SimHub may have shutdown issues. If none is free they stay where
+they were. Also, if the simulator
+is configured in windowed mode, ETOL returns it to windowed when it requests
+fullscreen after opening. The top bar is a
+layer-shell surface of the shell and cannot be hidden by a niri window rule:
+configure its auto-hide in your shell (for example, in DMS).
+
+On **KDE Plasma** and **Hyprland** the monitor selected in the simulator rule is
+also used (and on Hyprland, additionally, the real monitor of its window) to
+open SimHub and CrewChief on the first free monitor of the active profile. On
+KDE the KWin placement rules are only active while a simulator is running; they
+are applied when the windows open (they remain movable afterwards) and saved
+rules are resynchronised at ETOL startup, including fullscreen suppression on
+Wayland for games such as RaceRoom.
 
 ---
 
@@ -243,7 +298,8 @@ SimHub. They never write into the game.
 | Feature | KDE Plasma | Hyprland | GNOME | niri / other Wayland |
 |---|---|---|---|---|
 | App, detection and telemetry | Yes | Yes | Yes | Yes |
-| Dashboards over the game | **Yes**, KWin rule | **Yes**, Hyprland rules | No | No |
+| Monitor profiles | **Yes**, `kscreen-doctor` | **Yes**, `hyprctl` | **Yes**, Mutter | **Yes**, `niri msg` |
+| Dashboards over the game | **Yes**, KWin rule | **Yes**, Hyprland rules | No | **Beta/experimental** (no overlay) |
 | Is gamescope needed? | **No: works with or without gamescope** | **No** | Not applicable | Not applicable |
 | Tray icon | Native | Bar with a tray module | AppIndicator extension | Bar with a tray module |
 | Close to tray | Yes | With the bar | With the extension | With the bar |
@@ -258,8 +314,11 @@ Alt+Tab or the ETOL tray); SimHub dashboards stay pinned above the game. The LMU
 contiguous monitors or to the active monitor on a single screen. ETOL detects
 the desktop and picks the
 KWin or Hyprland rules automatically. Per-game simulator window rules are in
-beta (dashboard rules are not). GNOME and niri do not implement those rules, so there ETOL provides telemetry and
-apps but no overlay.
+beta (dashboard rules are stable on KDE/KWin and Hyprland). On **niri** dashboard
+and overlay support over the game is **beta/experimental**: overlays may not
+appear and SimHub may have shutdown issues; the other niri rules only apply
+styling and cannot span several monitors. GNOME does not implement those rules,
+so there ETOL provides telemetry and apps but no overlay.
 
 ETOL also installs a **group icon** for SimHub and CrewChief (CrewChief on
 top, SimHub below) and its `.desktop` entry for the `steam_proton` window
@@ -287,12 +346,23 @@ On **Bazzite/Fedora**, if LMU closes while using the wheel, open
 `70-etol-fanatec-hidraw.rules` with `uaccess`; if a valid rule already exists
 (for example `70-fanatec-hidraw.rules`), it detects it and does not duplicate it.
 
+### Active SET (live)
+
+The **Active SET (live)** card in **Applications → Fanatec CSL DD** shows the real
+values of the wheel's active SET. It refreshes when you change a setting on the
+wheel itself and its sliders write the change immediately to the wheel; it
+remembers whether you left it open or closed. You can also move the sliders
+with the **mouse wheel** in steps of 5 (or 10 for `SEN`, `brF` and `FEI`, which
+the driver rounds to multiples of 10). Wheel writes are spaced and verified so
+a full profile application does not lose settings.
+
 ### Per-game profiles
 
 In **Applications → Fanatec CSL DD** every installed game has its own collapsible
-section with the active `SET` settings: `SEN`, `FF`, `FEI`, `FOR`, `SPR`, `DPR`,
+section with the saved profile settings: `SEN`, `FF`, `FEI`, `FOR`, `SPR`, `DPR`,
 `NDP`, `NFR`, `NIN`, `INT`, `FFS`, `FUL`, `SHO`, `BLI`, `brF`, `ACP`, `DRI` and
-`advanced_mode`. Changes are saved per game in `[fanatec.profiles.<game>]`.
+`advanced_mode`. Changes are saved per game in `[fanatec.profiles.<game>]` and
+also applied live to the wheel.
 
 - **Save profile**: opens a dialog to choose where to save a readable `.ini`
   with the current wheel values. It also updates the game's internal profile.
@@ -302,9 +372,11 @@ section with the active `SET` settings: `SEN`, `FF`, `FEI`, `FOR`, `SPR`, `DPR`,
 - Both buttons are in each profile header, without expanding the sliders.
 - Without a profile the sliders show the current values and the **No profile**
   tag; the first change creates a complete profile.
+- **Load into wheel** applies the saved profile to the active SET; **Copy from
+  wheel** copies the current values into the game's profile.
 - When ETOL launches the game (or the watchdog starts the bridge), ETOL applies
-  the profile before the game script. It applies to the **active SET**; ETOL does
-  not change SET or touch firmware.
+  the profile before the game script, spacing and verifying each write. It
+  applies to the **active SET**; ETOL does not change SET or touch firmware.
 
 `SLOT` and `RESET` are not exposed by ETOL.
 
@@ -331,7 +403,9 @@ drawn by your desktop: Plasma natively, the niri bar if it has a tray module, or
 GNOME with the AppIndicator extension.
 
 The menu has: Show window, one submenu per simulator (Launch / Stop everything),
-Applications (open/close CrewChief and SimHub) and Quit.
+**Screens** (only profiles for the active desktop, ordered by usage and with a
+checkmark on the active one), Applications (open/close CrewChief and SimHub)
+and Quit.
 
 In **Options → Start with the system** ETOL creates an XDG entry in
 `~/.config/autostart/etol.desktop`. At login it opens in the tray, without a
@@ -437,6 +511,7 @@ bottles and games are not touched.
 | Bottles, runners and prefixes | `~/.var/app/com.usebottles.bottles/` |
 | Installer downloads | `~/Descargas/ETOL/` |
 | Fanatec profiles | `~/.config/etol/config.toml` (`[fanatec.profiles.<game>]`) |
+| Monitor profiles | `~/.config/etol/config.toml` (`[monitors]`) and `~/.config/etol/state/monitors-map.json` |
 | Hardware udev rules | `/etc/udev/rules.d/70-etol-dcpedals.rules` and `/etc/udev/rules.d/70-etol-fanatec.rules` |
 | Autostart | `~/.config/autostart/etol.desktop` |
 

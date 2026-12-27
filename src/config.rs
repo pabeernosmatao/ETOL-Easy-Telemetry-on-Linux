@@ -80,10 +80,241 @@ pub struct Config {
     pub window_rules: BTreeMap<String, WindowRuleConfig>,
     pub ui: Ui,
     pub fanatec: FanatecSettings,
+    /// Perfiles de monitores (pestana Monitores y menu de la bandeja).
+    pub monitors: Monitors,
     pub games: BTreeMap<String, Game>,
     /// Entorno detectado: Atomic/clasico, distro, home real, Flatpak y
     /// gestor de paquetes. Se refresca al arrancar y con "Redetectar".
     pub system: crate::system::SystemInfo,
+}
+
+/// Perfiles de monitores: que pantallas se encienden en cada uno.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Monitors {
+    pub profiles: Vec<MonitorProfile>,
+    /// Ultimo perfil aplicado en cualquier escritorio; se usa para marcarlo y
+    /// restaurarlo al iniciar. Con `share_last_profile` activo tiene prioridad
+    /// sobre el ultimo perfil recordado por cada escritorio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_profile: Option<String>,
+    /// Cuando es true, el ultimo perfil aplicado en cualquier escritorio se
+    /// restaura tambien en los demas. Si es false, cada escritorio recuerda el
+    /// suyo en `last_profiles`.
+    pub share_last_profile: bool,
+    /// Ultimo perfil aplicado en cada escritorio (`kde`, `hyprland`, `gnome`,
+    /// `niri`).
+    pub last_profiles: BTreeMap<String, String>,
+    /// Veces que se ha aplicado cada perfil; la bandeja los ordena por uso.
+    pub profile_usage: BTreeMap<String, u64>,
+}
+
+impl Default for Monitors {
+    fn default() -> Self {
+        Self {
+            profiles: Vec::new(),
+            last_profile: None,
+            share_last_profile: true,
+            last_profiles: BTreeMap::new(),
+            profile_usage: BTreeMap::new(),
+        }
+    }
+}
+
+pub const MONITOR_BACKENDS: [&str; 4] = ["kde", "hyprland", "gnome", "niri"];
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct MonitorProfile {
+    pub id: String,
+    pub name: String,
+    pub screens: Vec<String>,
+    /// Escritorios en los que aparece el perfil (`kde`, `hyprland`, `gnome`,
+    /// `niri`). Puede incluir varios.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backends: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct MonitorProfileRepr {
+    id: String,
+    name: String,
+    screens: Vec<String>,
+    backends: Vec<String>,
+    /// Campo unico de versiones anteriores; se migra a `backends`.
+    backend: Option<String>,
+}
+
+impl Default for MonitorProfileRepr {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            screens: Vec::new(),
+            backends: Vec::new(),
+            backend: None,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MonitorProfile {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let repr = MonitorProfileRepr::deserialize(deserializer)?;
+        let mut backends = normalize_monitor_backends(&repr.backends);
+        if backends.is_empty() {
+            if let Some(backend) = repr.backend {
+                let backend = backend.trim();
+                if !backend.is_empty() {
+                    backends = normalize_monitor_backends(&[backend.to_string()]);
+                }
+            }
+        }
+        Ok(Self {
+            id: repr.id,
+            name: repr.name,
+            screens: repr.screens,
+            backends,
+        })
+    }
+}
+
+impl MonitorProfile {
+    pub fn supports(&self, backend: &str) -> bool {
+        self.backends.iter().any(|value| value == backend)
+    }
+}
+
+/// Normaliza una lista de escritorios compatibles con un orden estable.
+pub fn normalize_monitor_backends(raw: &[String]) -> Vec<String> {
+    let mut out: Vec<&str> = Vec::new();
+    for value in raw {
+        let code = match value.trim().to_ascii_lowercase().as_str() {
+            "kde" | "plasma" => "kde",
+            "hyprland" | "hypr" => "hyprland",
+            "gnome" | "mutter" | "gnome-shell" => "gnome",
+            "niri" => "niri",
+            _ => continue,
+        };
+        if !out.iter().any(|existing| *existing == code) {
+            out.push(code);
+        }
+    }
+    MONITOR_BACKENDS
+        .iter()
+        .filter(|code| out.contains(code))
+        .map(|code| (*code).to_string())
+        .collect()
+}
+
+fn looks_like_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    bytes.iter().enumerate().all(|(index, byte)| {
+        if matches!(index, 8 | 13 | 18 | 23) {
+            *byte == b'-'
+        } else {
+            byte.is_ascii_hexdigit()
+        }
+    })
+}
+
+fn looks_like_edid_hash(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Deduce el escritorio de un perfil heredado por el nombre o el tipo de IDs
+/// de sus pantallas (UUID de KDE / hash EDID).
+fn infer_monitor_backend(profile: &MonitorProfile) -> Option<&'static str> {
+    let name = profile.name.to_lowercase();
+    if name.contains("niri") {
+        return Some("niri");
+    }
+    if name.contains("gnome") || name.contains("mutter") {
+        return Some("gnome");
+    }
+    if name.contains("hypr") {
+        return Some("hyprland");
+    }
+    if name.contains("kde") || name.contains("plasma") {
+        return Some("kde");
+    }
+    if !profile.screens.is_empty()
+        && profile
+            .screens
+            .iter()
+            .all(|screen| looks_like_uuid(screen))
+    {
+        return Some("kde");
+    }
+    if !profile.screens.is_empty()
+        && profile
+            .screens
+            .iter()
+            .all(|screen| looks_like_edid_hash(screen))
+    {
+        return Some("hyprland");
+    }
+    None
+}
+
+/// Completa y normaliza `backends`. Devuelve true si cambio algo.
+pub fn normalize_profile_backends(profile: &mut MonitorProfile, current_backend: &str) -> bool {
+    let before = profile.backends.clone();
+    let normalized = normalize_monitor_backends(&profile.backends);
+    let next = if normalized.is_empty() {
+        let fallback = infer_monitor_backend(profile)
+            .unwrap_or(if MONITOR_BACKENDS.contains(&current_backend) {
+                current_backend
+            } else {
+                "kde"
+            });
+        vec![fallback.to_string()]
+    } else {
+        normalized
+    };
+    if before != next {
+        profile.backends = next;
+        true
+    } else {
+        false
+    }
+}
+
+impl Monitors {
+    /// Ultimo perfil aplicado que sigue existiendo y esta habilitado para el
+    /// escritorio indicado. Respeta el modo compartido o por escritorio.
+    pub fn last_profile_id(
+        &self,
+        backend: &str,
+        profiles: &[MonitorProfile],
+    ) -> Option<String> {
+        let valid = |id: &str| {
+            profiles
+                .iter()
+                .any(|profile| profile.id == id && profile.supports(backend))
+        };
+        if self.share_last_profile {
+            if let Some(id) = self.last_profile.as_deref().filter(|id| valid(id)) {
+                return Some(id.to_string());
+            }
+        }
+        if let Some(id) = self.last_profiles.get(backend).filter(|id| valid(id)) {
+            return Some(id.clone());
+        }
+        if !self.share_last_profile {
+            return self
+                .last_profile
+                .as_deref()
+                .filter(|id| valid(id))
+                .map(str::to_string);
+        }
+        None
+    }
 }
 
 /// Perfiles del menu de tuning del volante, uno por juego.
@@ -526,6 +757,22 @@ impl Config {
             changed = true;
         }
 
+        // Perfiles de monitores anteriores a 0.7.0.1 (sin `backends` o con el
+        // antiguo campo unico `backend`): se infiere su escritorio y se guarda.
+        let current_backend = crate::system::desktop_code();
+        for profile in &mut self.monitors.profiles {
+            if normalize_profile_backends(profile, &current_backend) {
+                changed = true;
+            }
+        }
+        if self.monitors.last_profiles.is_empty() && self.monitors.last_profile.is_some() {
+            // Compatibilidad con configuraciones que solo guardaban el global.
+            if let Some(id) = self.monitors.last_profile.clone() {
+                self.monitors.last_profiles.insert(current_backend, id);
+                changed = true;
+            }
+        }
+
         changed
     }
 
@@ -584,6 +831,9 @@ impl Config {
                     "auto" | "es" | "ca" | "en" => self.ui.language = value,
                     other => bail!("idioma no valido: {other} (auto, es, ca, en)"),
                 }
+            }
+            ["monitors", "share_last_profile"] => {
+                self.monitors.share_last_profile = parse_bool(value)?
             }
             ["daemon", "games", id, field] => {
                 let id = (*id).to_string();
@@ -678,5 +928,82 @@ mod tests {
     fn old_config_defaults_to_hyprland_rules_enabled() {
         let cfg: Config = toml::from_str("[overlays]\nkwin = true\n").unwrap();
         assert!(cfg.overlays.hyprland);
+    }
+
+    #[test]
+    fn monitor_profile_accepts_legacy_backend_and_new_backends_list() {
+        let legacy: MonitorProfile = toml::from_str(
+            "id = \"a\"\nname = \"A\"\nscreens = []\nbackend = \"niri\"\n",
+        )
+        .unwrap();
+        assert_eq!(legacy.backends, vec!["niri"]);
+
+        let multi: MonitorProfile = toml::from_str(
+            "id = \"b\"\nname = \"B\"\nscreens = []\nbackends = [\"niri\", \"plasma\"]\n",
+        )
+        .unwrap();
+        assert_eq!(multi.backends, vec!["kde", "niri"]);
+        assert!(multi.supports("kde"));
+        assert!(!multi.supports("gnome"));
+    }
+
+    #[test]
+    fn monitor_profile_migration_infers_backend_from_name_and_ids() {
+        let mut niri = MonitorProfile {
+            id: "a".into(),
+            name: "Triple_Niri".into(),
+            screens: vec!["dda4bbc34cae3b03cc24e39179204ee0".into()],
+            backends: Vec::new(),
+        };
+        assert!(normalize_profile_backends(&mut niri, "kde"));
+        assert_eq!(niri.backends, vec!["niri"]);
+        assert!(!normalize_profile_backends(&mut niri, "kde"));
+
+        let mut kde = MonitorProfile {
+            id: "b".into(),
+            name: "SimRacing".into(),
+            screens: vec!["5a17ffe5-df1a-4c10-ba6c-3894ca1eb934".into()],
+            backends: Vec::new(),
+        };
+        assert!(normalize_profile_backends(&mut kde, "niri"));
+        assert_eq!(kde.backends, vec!["kde"]);
+    }
+
+    #[test]
+    fn last_profile_respects_shared_and_per_desktop_modes() {
+        let profile = |id: &str, backend: &str| MonitorProfile {
+            id: id.into(),
+            name: id.into(),
+            screens: vec![],
+            backends: vec![backend.into()],
+        };
+        let profiles = vec![profile("a", "kde"), profile("b", "niri")];
+        let shared = Monitors {
+            last_profile: Some("b".into()),
+            last_profiles: BTreeMap::from([("kde".into(), "a".into())]),
+            ..Default::default()
+        };
+        assert_eq!(
+            shared.last_profile_id("kde", &profiles).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            shared.last_profile_id("niri", &profiles).as_deref(),
+            Some("b")
+        );
+
+        let separate = Monitors {
+            share_last_profile: false,
+            ..shared.clone()
+        };
+        assert_eq!(
+            separate.last_profile_id("kde", &profiles).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            separate.last_profile_id("niri", &profiles).as_deref(),
+            Some("b")
+        );
+        assert_eq!(separate.last_profile_id("gnome", &profiles), None);
     }
 }

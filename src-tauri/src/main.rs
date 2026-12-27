@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use ksni::blocking::TrayMethods;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 use etol::autostart;
 use etol::config::{self, Config};
@@ -26,6 +26,7 @@ use etol::i18n;
 use etol::kwin;
 use etol::launch::{self, AppKind, Launched, Mode, StopReport};
 use etol::logs;
+use etol::monitors;
 use etol::state;
 use etol::status::{self, Snapshot};
 
@@ -1063,6 +1064,15 @@ async fn open_guide() -> Result<(), String> {
 // Bandeja del sistema
 // ---------------------------------------------------------------------------
 
+fn notify_send(title: &str, message: &str) {
+    let _ = Command::new("notify-send")
+        .arg("-a")
+        .arg("ETOL")
+        .arg(title)
+        .arg(message)
+        .status();
+}
+
 /// Estado de la bandeja. `key` evita reconstruir el menu en cada refresco.
 struct TrayState {
     ready: AtomicBool,
@@ -1075,15 +1085,57 @@ struct TrayGame {
     name: String,
 }
 
+/// Perfil de monitores que aparece en la bandeja.
+struct TrayMonitor {
+    id: String,
+    name: String,
+}
+
+fn active_monitor_id(cfg: &Config) -> Option<String> {
+    let backend = monitors::backend();
+    cfg.monitors
+        .last_profile_id(&backend, &cfg.monitors.profiles)
+}
+
+/// Perfiles habilitados para el escritorio activo, ordenados por uso y luego
+/// por nombre (como en la bandeja de OnOffScreens).
+fn tray_monitors(cfg: &Config) -> Vec<TrayMonitor> {
+    let backend = monitors::backend();
+    let usage = &cfg.monitors.profile_usage;
+    let mut list: Vec<TrayMonitor> = cfg
+        .monitors
+        .profiles
+        .iter()
+        .filter(|profile| profile.supports(&backend))
+        .map(|profile| TrayMonitor {
+            id: profile.id.clone(),
+            name: profile.name.clone(),
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        let a_uses = usage.get(&a.id).copied().unwrap_or(0);
+        let b_uses = usage.get(&b.id).copied().unwrap_or(0);
+        b_uses
+            .cmp(&a_uses)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    list
+}
+
 /// Bandeja StatusNotifierItem por D-Bus. No usa libappindicator y funciona en
 /// cualquier escritorio que tenga un host SNI (Plasma, niri con barra, GNOME
 /// con la extension AppIndicator).
 struct NativeTray {
     app: tauri::AppHandle,
     games: Vec<TrayGame>,
+    monitors: Vec<TrayMonitor>,
+    active_monitor: Option<String>,
 }
 
 static NATIVE_TRAY: OnceLock<Mutex<Option<ksni::blocking::Handle<NativeTray>>>> = OnceLock::new();
+/// Serializa las actualizaciones del menu para que la ultima configuracion gane.
+static TRAY_UPDATE_LOCK: Mutex<()> = Mutex::new(());
 
 fn native_tray() -> &'static Mutex<Option<ksni::blocking::Handle<NativeTray>>> {
     NATIVE_TRAY.get_or_init(|| Mutex::new(None))
@@ -1193,7 +1245,7 @@ impl ksni::Tray for NativeTray {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::menu::{MenuItem, StandardItem, SubMenu};
+        use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
 
         let mut items: Vec<MenuItem<Self>> = Vec::new();
         let app = self.app.clone();
@@ -1251,6 +1303,94 @@ impl ksni::Tray for NativeTray {
                 );
             }
         }
+
+        items.push(MenuItem::Separator);
+        let mut monitor_items: Vec<MenuItem<Self>> = Vec::new();
+        if self.monitors.is_empty() {
+            monitor_items.push(
+                StandardItem {
+                    label: i18n::t(
+                        "No hay perfiles de monitores",
+                        "No hi ha perfils de monitors",
+                        "No monitor profiles",
+                    )
+                    .to_string(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        } else {
+            for profile in &self.monitors {
+                let app = self.app.clone();
+                let id = profile.id.clone();
+                monitor_items.push(
+                    CheckmarkItem {
+                        label: profile.name.replace('_', "__"),
+                        checked: self.active_monitor.as_deref() == Some(profile.id.as_str()),
+                        activate: Box::new(move |_: &mut NativeTray| {
+                            let app = app.clone();
+                            let id = id.clone();
+                            std::thread::spawn(move || {
+                                let result = monitors::apply_profile(&id);
+                                match result {
+                                    Ok(name) => {
+                                        notify_send(
+                                            i18n::t(
+                                                "Monitores",
+                                                "Pantalles",
+                                                "Screens",
+                                            ),
+                                            &format!(
+                                                "{}: {name}",
+                                                i18n::t(
+                                                    "Perfil aplicado",
+                                                    "Perfil aplicat",
+                                                    "Profile applied",
+                                                )
+                                            ),
+                                        );
+                                    }
+                                    Err(error) => notify_send(
+                                        i18n::t(
+                                            "No se pudo aplicar el perfil",
+                                            "No s'ha pogut aplicar el perfil",
+                                            "Could not apply the profile",
+                                        ),
+                                        &error,
+                                    ),
+                                }
+                                refresh_tray(&app);
+                                let _ = app.emit("monitors-changed", ());
+                            });
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+        }
+        monitor_items.push(MenuItem::Separator);
+        let open_monitors_app = self.app.clone();
+        monitor_items.push(
+            StandardItem {
+                label: i18n::t("Abrir Monitores", "Obre Pantalles", "Open Screens").to_string(),
+                activate: Box::new(move |_| {
+                    show_main(&open_monitors_app);
+                    let _ = open_monitors_app.emit("open-monitors", ());
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(
+            SubMenu {
+                label: i18n::t("Monitores", "Pantalles", "Screens").to_string(),
+                submenu: monitor_items,
+                ..Default::default()
+            }
+            .into(),
+        );
 
         items.push(MenuItem::Separator);
         items.push(
@@ -1334,6 +1474,8 @@ fn spawn_native_tray(app: &tauri::AppHandle, cfg: &Config) -> bool {
     let tray = NativeTray {
         app: app.clone(),
         games: tray_games(cfg),
+        monitors: tray_monitors(cfg),
+        active_monitor: active_monitor_id(cfg),
     };
     match tray.spawn() {
         Ok(handle) => {
@@ -1358,6 +1500,8 @@ fn retry_native_tray(app: tauri::AppHandle) {
             let tray = NativeTray {
                 app: app.clone(),
                 games: tray_games(&cfg),
+                monitors: tray_monitors(&cfg),
+                active_monitor: active_monitor_id(&cfg),
             };
             if let Ok(handle) = tray.spawn() {
                 *native_tray().lock().unwrap_or_else(|error| error.into_inner()) = Some(handle);
@@ -1575,6 +1719,7 @@ fn spawn_daemon(app: tauri::AppHandle) {
         // La configuracion solo se relee cuando cambia el fichero.
         let mut cached: Option<(Option<std::time::SystemTime>, Arc<Config>)> = None;
         let mut last_diag: Option<std::time::Instant> = None;
+        let mut app_placement = etol::app_placement::AppPlacement::new();
 
         // Al arrancar no deben quedar puentes de una sesion anterior. Si el
         // juego esta abierto, su puente se conserva; los demas se paran.
@@ -1625,6 +1770,7 @@ fn spawn_daemon(app: tauri::AppHandle) {
 
             // Un solo barrido de /proc por tick: lo usan las reglas y el vigilante.
             let running = daemon::running_games(&cfg);
+            app_placement.tick(&cfg, &running);
             if running.is_empty()
                 && last_diag
                     .map(|at: std::time::Instant| at.elapsed() > Duration::from_secs(60))
@@ -1774,20 +1920,81 @@ fn cleanup_before_exit() {
     }
 }
 
-/// Clave del menu: cambia cuando cambia el conjunto de juegos instalados.
+/// Clave del menu: cambia cuando cambian juegos, perfiles de monitores o idioma.
 fn tray_key(cfg: &Config) -> String {
-    detect::GAMES
+    let games = detect::GAMES
         .iter()
         .filter_map(|def| {
             let game = cfg.games.get(def.id)?;
             game.installed.then(|| format!("{}:{}", def.id, game.name))
         })
         .collect::<Vec<_>>()
-        .join("|")
+        .join("|");
+    let monitors = cfg
+        .monitors
+        .profiles
+        .iter()
+        .map(|profile| {
+            format!(
+                "{}:{}:{}",
+                profile.id,
+                profile.name,
+                profile.backends.join(",")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    let active_monitor = active_monitor_id(cfg).unwrap_or_default();
+    let usage = cfg
+        .monitors
+        .profile_usage
+        .iter()
+        .map(|(id, uses)| format!("{id}:{uses}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{}|{}|{}|{}|{}|{}",
+        games,
+        monitors,
+        active_monitor,
+        usage,
+        cfg.monitors.share_last_profile,
+        i18n::code(i18n::current())
+    )
 }
 
-/// Reconstruye el menu si cambio el conjunto de juegos instalados.
+/// Reconstruye el menu si cambiaron los juegos o los perfiles de monitores.
+///
+/// ksni debe hacer `block_on` para actualizar el menu; hacerlo desde el hilo
+/// async de Tauri provoca un panic ("Cannot start a runtime from within a
+/// runtime") y el menu se queda con los datos anteriores. Por eso la
+/// actualizacion se hace en un hilo propio y serializada.
 fn refresh_tray(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<TrayState>() else {
+        return;
+    };
+    if !state.ready.load(Ordering::Relaxed) {
+        return;
+    }
+    let cfg = Config::load().unwrap_or_else(|_| detect::detect());
+    let key = tray_key(&cfg);
+    let unchanged = match state.key.lock() {
+        Ok(current) => *current == key,
+        Err(_) => return,
+    };
+    if unchanged {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _guard = TRAY_UPDATE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        refresh_tray_now(&app);
+    });
+}
+
+fn refresh_tray_now(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<TrayState>() else {
         return;
     };
@@ -1796,7 +2003,7 @@ fn refresh_tray(app: &tauri::AppHandle) {
     }
 
     let cfg = Config::load().unwrap_or_else(|_| detect::detect());
-    let key = format!("{}|{}", tray_key(&cfg), i18n::code(i18n::current()));
+    let key = tray_key(&cfg);
     let mut current = match state.key.lock() {
         Ok(guard) => guard,
         Err(_) => return,
@@ -1806,11 +2013,23 @@ fn refresh_tray(app: &tauri::AppHandle) {
     }
 
     let games = tray_games(&cfg);
-    let guard = native_tray().lock().unwrap_or_else(|error| error.into_inner());
-    let Some(handle) = guard.as_ref() else {
+    let monitors_now = tray_monitors(&cfg);
+    let active_monitor = active_monitor_id(&cfg);
+    let handle = {
+        let guard = native_tray().lock().unwrap_or_else(|error| error.into_inner());
+        guard.as_ref().cloned()
+    };
+    let Some(handle) = handle else {
         return;
     };
-    if handle.update(|tray| tray.games = games).is_some() {
+    if handle
+        .update(|tray| {
+            tray.games = games;
+            tray.monitors = monitors_now;
+            tray.active_monitor = active_monitor;
+        })
+        .is_some()
+    {
         *current = key;
     }
 }
@@ -2129,6 +2348,131 @@ async fn save_window_rule(
 }
 
 #[tauri::command]
+async fn delete_window_rule(
+    desktop: String,
+    game: String,
+) -> Result<etol::window_rules::DeleteRuleResult, String> {
+    blocking(move || etol::window_rules::delete_rule(&desktop, &game)).await
+}
+
+// ---------------------------------------------------------------------------
+// Monitores
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn monitor_state() -> Result<monitors::MonitorState, String> {
+    blocking(|| Ok(monitors::build_state())).await
+}
+
+#[tauri::command]
+async fn monitor_save_profile(
+    app: tauri::AppHandle,
+    profile: monitors::ProfileInput,
+) -> Result<monitors::MonitorState, String> {
+    let state = blocking(move || {
+        monitors::rename_or_add_profile(profile).map_err(anyhow::Error::msg)?;
+        Ok(monitors::build_state())
+    })
+    .await?;
+    refresh_tray(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+async fn monitor_delete_profile(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<monitors::MonitorState, String> {
+    let state = blocking(move || {
+        monitors::delete_profile(&id).map_err(anyhow::Error::msg)?;
+        Ok(monitors::build_state())
+    })
+    .await?;
+    refresh_tray(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+async fn monitor_apply_profile(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<monitors::MonitorState, String> {
+    let result = blocking(move || monitors::apply_profile(&id).map_err(anyhow::Error::msg)).await;
+    match result {
+        Ok(name) => {
+            notify_send(
+                i18n::t("Monitores", "Pantalles", "Screens"),
+                &format!(
+                    "{}: {name}",
+                    i18n::t("Perfil aplicado", "Perfil aplicat", "Profile applied")
+                ),
+            );
+        }
+        Err(error) => {
+            notify_send(
+                i18n::t(
+                    "No se pudo aplicar el perfil",
+                    "No s'ha pogut aplicar el perfil",
+                    "Could not apply the profile",
+                ),
+                &error,
+            );
+            return Err(error);
+        }
+    }
+    let state = blocking(|| Ok(monitors::build_state())).await?;
+    refresh_tray(&app);
+    let _ = app.emit("monitors-changed", ());
+    Ok(state)
+}
+
+#[tauri::command]
+async fn monitor_reconfigure() -> Result<monitors::MonitorState, String> {
+    let result = blocking(|| {
+        let outputs = monitors::read_outputs().map_err(anyhow::Error::msg)?;
+        monitors::force_reconfigure(&outputs).map_err(anyhow::Error::msg)
+    })
+    .await;
+    match result {
+        Ok(()) => notify_send(
+            i18n::t("Monitores", "Pantalles", "Screens"),
+            i18n::t(
+                "Pantallas reconfiguradas",
+                "Pantalles reconfigurades",
+                "Screens reconfigured",
+            ),
+        ),
+        Err(error) => {
+            notify_send(
+                i18n::t(
+                    "No se pudieron reconfigurar las pantallas",
+                    "No s'han pogut reconfigurar les pantalles",
+                    "Could not reconfigure the screens",
+                ),
+                &error,
+            );
+            return Err(error);
+        }
+    }
+    blocking(|| Ok(monitors::build_state())).await
+}
+
+#[tauri::command]
+async fn monitor_renumber() -> Result<monitors::MonitorState, String> {
+    blocking(|| {
+        let outputs = monitors::read_outputs().map_err(anyhow::Error::msg)?;
+        monitors::refresh_map(&outputs, true).map_err(anyhow::Error::msg)?;
+        Ok(monitors::build_state())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_monitor_settings() -> Result<(), String> {
+    blocking(|| monitors::open_display_settings().map_err(anyhow::Error::msg)).await
+}
+
+#[tauri::command]
 async fn port_check_plan(port: u16) -> Result<portcheck::PortCheckPlan, String> {
     blocking(move || portcheck::plan(port)).await
 }
@@ -2278,6 +2622,12 @@ fn main() {
                 logs::info("gui", "arranque automatico: ventana en la bandeja");
             }
 
+            // Hyprland, niri, KDE y GNOME: al arrancar con la sesion se
+            // reaplica el ultimo perfil elegido.
+            if start_hidden {
+                std::thread::spawn(monitors::restore_last_profile_on_startup);
+            }
+
             spawn_daemon(app.handle().clone());
             Ok(())
         })
@@ -2333,6 +2683,14 @@ fn main() {
             window_rule_setup,
             window_rule_monitors,
             save_window_rule,
+            delete_window_rule,
+            monitor_state,
+            monitor_save_profile,
+            monitor_delete_profile,
+            monitor_apply_profile,
+            monitor_reconfigure,
+            monitor_renumber,
+            open_monitor_settings,
             port_check_plan,
             open_port_check,
             port_check_result,

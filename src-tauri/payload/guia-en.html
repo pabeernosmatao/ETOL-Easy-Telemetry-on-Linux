@@ -240,7 +240,7 @@
               stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <span>ETOL</span>
-      <span class="badge">version 0.6.0</span>
+      <span class="badge">version 0.7.0</span>
     </div>
     <h1>User <span class="grad">guide</span></h1>
     <p class="lead">
@@ -297,8 +297,8 @@
   <code>rpm-ostree upgrade</code>.</p>
 
   <h3>Opening the AppImage</h3>
-  <pre><code>chmod +x ETOL-0.6.0-linux-x86_64-portable.AppImage
-./ETOL-0.6.0-linux-x86_64-portable.AppImage</code></pre>
+  <pre><code>chmod +x ETOL-0.7.0-linux-x86_64-portable.AppImage
+./ETOL-0.7.0-linux-x86_64-portable.AppImage</code></pre>
   <p class="small muted">The <strong>portable</strong> build uses the system
   WebKit and needs <code>libwebkit2gtk-4.1</code> and <code>libgtk-3</code>. The
   <strong>full</strong> build bundles everything and needs glibc 2.44 or newer.</p>
@@ -336,6 +336,7 @@
     <tbody>
       <tr><td><strong>Games</strong></td><td>One card per installed simulator: state, port, prefix, launch/app buttons and the configuration gear.</td></tr>
       <tr><td><strong>Applications</strong></td><td>SimHub and CrewChief, FFB-HUB, DC Pedals and the Fanatec CSL DD card with one collapsible section per installed game, the selected bottle and the paths.</td></tr>
+      <tr><td><strong>Screens</strong></td><td>Detected displays with their real layout, monitor profiles and active profile.</td></tr>
       <tr><td><strong>Devices</strong></td><td>USB access, DC Pedals, Fanatec CSL DD (switch and udev rule) and the HF8 pad, with their state, COM port and the link inside the bottle.</td></tr>
       <tr><td><strong>Diagnostics</strong></td><td>Checks with the exact fix next to them: payload, permissions, scripts, ports, Python… including port 8888 and the button to open it to the local network only.</td></tr>
       <tr><td><strong>Options</strong></td><td>Start with the system, language, automatic watchdog, per-game apps, dashboards, logs, USB and display configuration.</td></tr>
@@ -403,8 +404,28 @@
   <p>When you exit ETOL (tray → Quit, Alt+F4 or closing the window if there is
   no tray) it stops the bridges, closes the apps it opened and disables the
   window rules used by the dashboards.</p>
-  <h3>Display configuration</h3>
-  <p>The <strong>Display configuration</strong> button generates the Steam
+  <h3>Monitor profiles</h3>
+  <p>The <strong>Screens</strong> tab shows your monitors with their real layout
+  and lets you create profiles to turn on only the ones you want. Profiles are
+  stored by stable identifier (UUID/EDID), so they keep working if you move a
+  cable to another port, and are applied from their card or from <strong>tray →
+  Screens</strong>, which lists only the profiles for the active desktop ordered
+  by usage.</p>
+  <p>Each profile states which desktops it is available on (KDE Plasma,
+  Hyprland, GNOME or niri). Profiles not enabled for the current desktop appear
+  under <strong>Show hidden</strong>, marked as <strong>Hidden</strong>;
+  applying one there enables it for that environment (with a suffix if the name
+  collides), and screen IDs are translated across desktops using the monitor
+  EDID. <strong>Options → Screens</strong> lets you keep the last profile shared
+  across environments (on by default), renumber, reconfigure the screens or open
+  desktop display settings, adapted to the current environment.</p>
+  <p>It works on KDE Plasma (<code>kscreen-doctor</code>), Hyprland
+  (<code>hyprctl</code>), GNOME (Mutter) and niri (<code>niri msg</code>). When
+  ETOL starts with the session, the last profile is applied again at login; on
+  Hyprland and niri it is also re-applied after their configuration is
+  reloaded.</p>
+  <h3>Steam parameters</h3>
+  <p>The <strong>Steam parameters</strong> button generates the Steam
   launch line. Besides Gamescope, resolution, refresh rate and extras, you can
   choose a <strong>GameMode</strong> wrapper:</p>
   <ul>
@@ -426,21 +447,45 @@
   well.</div>
   <h3>Window rules for simulators (beta)</h3>
   <div class="note"><strong>Beta:</strong> the simulator window-rule wizard is a
-  work in progress and may change in future versions. Dashboard rules are not in
-  beta.</div>
-  <p>The <strong>Window rules</strong> button next to Display settings opens a
+  work in progress and may change in future versions. Dashboard rules are stable
+  on KDE Plasma and Hyprland. On <strong>niri</strong>, dashboards and overlays
+  over the game are <strong>beta/experimental</strong>: overlays may not appear
+  and SimHub may have shutdown issues.</div>
+  <p>The <strong>Window rules</strong> button next to Steam parameters opens a
   wizard to choose the <strong>simulator</strong>, the desktop
-  (<strong>Hyprland</strong> or <strong>KDE Plasma</strong>), the monitors that
-  form the play area and the geometry (X, Y, width and height). If there is a
-  fourth monitor, it only joins the rule when you tick its box. You can also
-  edit the region by hand.</p>
+  (<strong>Hyprland</strong>, <strong>KDE Plasma</strong> or
+  <strong>niri</strong>), the monitors that form the play area and the geometry
+  (X, Y, width and height). If there is a fourth monitor, it only joins the rule
+  when you tick its box. You can also edit the region by hand. On niri the
+  region (geometry) is not chosen: a window cannot span several monitors; tick
+  the game monitor.</p>
   <p>The options let you open the window borderless, prevent fullscreen, hide
   the DMS bar and dock while playing (Hyprland) and install a KWin reinforcement
   script. On Hyprland it is saved to
   <code>~/.config/hypr/etol-games.lua</code> and loaded with
   <code>require("etol-games")</code> from <code>hyprland.lua</code>; it does not
   touch <code>~/.config/hypr/dms/user.lua</code>. On KDE it is written to
-  <code>~/.config/kwinrulesrc</code>.</p>
+  <code>~/.config/kwinrulesrc</code>. On niri it is saved to
+  <code>~/.config/niri/etol-games.kdl</code> and loaded with
+  <code>include</code> from <code>config.kdl</code>: it removes the simulator's
+  border/focus ring and rounded corners, opens it maximized on the selected monitor (if
+  one is ticked) and prevents it from opening or staying fullscreen. Tick the
+  game monitor in the rule: if the active monitor profile leaves
+  another enabled monitor free, ETOL writes <code>open-on-output</code> rules so niri opens SimHub and
+  CrewChief directly on the first free one, without moving windows or changing
+  focus. Dashboard and overlay support over the game on niri is
+  <strong>beta/experimental</strong>: overlays may not appear and SimHub may
+  have shutdown issues. If none is free they stay where they were. Also, if the simulator is configured in windowed mode, ETOL returns it
+  to windowed when it requests fullscreen after opening. The top bar is a layer-shell surface of the shell and cannot
+  be hidden by a niri window rule: configure its auto-hide in your shell (for
+  example, in DMS).</p>
+  <p>On <strong>KDE Plasma</strong> and <strong>Hyprland</strong> the monitor
+  selected in the simulator rule is also used (and on Hyprland, additionally,
+  the real monitor of its window) to open SimHub and CrewChief on the first free
+  monitor of the active profile. On KDE the KWin placement rules are only active
+  while a simulator is running; they are applied when the windows open (they
+  remain movable afterwards) and saved rules are resynchronised at ETOL startup,
+  including fullscreen suppression on Wayland for games such as RaceRoom.</p>
 </section>
 
 <section id="instalacion">
@@ -506,13 +551,14 @@
 <section id="escritorio">
   <h2><span class="num">07</span>Desktop: what works on each one</h2>
   <p>The application, detection, bridges and SimHub/CrewChief work on any
-  desktop. What depends on the desktop are the dashboards above the game and
-  the tray icon.</p>
+  desktop. What depends on the desktop are monitor profiles, the dashboards
+  above the game and the tray icon.</p>
   <table>
     <thead><tr><th>Feature</th><th>KDE Plasma</th><th>Hyprland</th><th>GNOME</th><th>niri / other Wayland</th></tr></thead>
     <tbody>
       <tr><td>App, detection and telemetry</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-      <tr><td>Dashboards over the game</td><td class="yes">Yes, with a KWin rule</td><td class="yes">Yes, with Hyprland rules</td><td class="no">No</td><td class="no">No</td></tr>
+      <tr><td>Monitor profiles</td><td class="yes">Yes, via <code>kscreen-doctor</code></td><td class="yes">Yes, via <code>hyprctl</code></td><td class="yes">Yes, via Mutter</td><td class="yes">Yes, via <code>niri msg</code></td></tr>
+      <tr><td>Dashboards over the game</td><td class="yes">Yes, with a KWin rule</td><td class="yes">Yes, with Hyprland rules</td><td class="no">No</td><td class="maybe">Beta/experimental (no overlay)</td></tr>
       <tr><td>Is gamescope needed?</td><td class="yes">No: works with or without gamescope</td><td class="yes">No</td><td class="maybe">Not applicable</td><td class="maybe">Not applicable</td></tr>
       <tr><td>Tray icon</td><td class="yes">Native</td><td class="maybe">With a bar that has a tray module</td><td class="maybe">With the AppIndicator extension</td><td class="maybe">With a bar that has a tray module</td></tr>
       <tr><td>Close to tray</td><td class="yes">Yes</td><td class="maybe">With the bar</td><td class="maybe">With the extension</td><td class="maybe">With the bar</td></tr>
@@ -530,8 +576,13 @@
     game. The LMU window adapts to
     three contiguous monitors or to the active monitor on a single screen. ETOL
     detects the desktop and picks the KWin or Hyprland rules automatically.
-    Per-game simulator window rules are in beta (dashboard rules are not). GNOME
-    and niri do not implement those rules, so there ETOL provides telemetry and apps but no overlay.
+    Per-game simulator window rules are in beta (dashboard rules are stable on
+    KDE/KWin and Hyprland). On <strong>niri</strong> dashboard and overlay support
+    over the game is <strong>beta/experimental</strong>: overlays may not appear
+    and SimHub may have shutdown issues; the other niri rules remove the border
+    and rounded corners and prevent fullscreen, but cannot span several monitors;
+    the top bar is hidden from the shell. GNOME does not implement those rules,
+    so there ETOL provides telemetry and apps but no overlay.
   </div>
   <p class="small muted">On GNOME, without the “AppIndicator and
   KStatusNotifierItem Support” extension there is no tray: ETOL opens anyway and
@@ -566,15 +617,26 @@
   <code>70-fanatec-hidraw.rules</code>), it detects it and does not duplicate
   it.</p>
 
+  <h3>Active SET (live)</h3>
+  <p>The <strong>Active SET (live)</strong> card in <strong>Applications → Fanatec
+  CSL DD</strong> shows the real values of the wheel's active SET. It refreshes
+  when you change a setting on the wheel itself and its sliders write the change
+  immediately to the wheel; it remembers whether you left it open or closed. You
+  can also move the sliders with the <strong>mouse wheel</strong> in steps of 5
+  (or 10 for <code>SEN</code>, <code>brF</code> and <code>FEI</code>, which the
+  driver rounds to multiples of 10). Wheel writes are spaced and verified so a
+  full profile application does not lose settings.</p>
+
   <h3>Per-game profiles</h3>
   <p>In <strong>Applications → Fanatec CSL DD</strong> every installed game has
-  its own collapsible section with the active <code>SET</code> settings:
+  its own collapsible section with the saved profile settings:
   <code>SEN</code>, <code>FF</code>, <code>FEI</code>, <code>FOR</code>,
   <code>SPR</code>, <code>DPR</code>, <code>NDP</code>, <code>NFR</code>,
   <code>NIN</code>, <code>INT</code>, <code>FFS</code>, <code>FUL</code>,
   <code>SHO</code>, <code>BLI</code>, <code>brF</code>, <code>ACP</code>,
   <code>DRI</code> and <code>advanced_mode</code>. Changes are saved per game in
-  <code>[fanatec.profiles.&lt;game&gt;]</code>.</p>
+  <code>[fanatec.profiles.&lt;game&gt;]</code> and also applied live to the
+  wheel.</p>
   <ul>
     <li><strong>Save profile</strong>: opens a dialog to choose where to save a
         readable <code>.ini</code> with the current wheel values. It also
@@ -588,10 +650,13 @@
     <li>Without a profile the sliders show the current values and the
         <strong>No profile</strong> tag; the first change creates a complete
         profile.</li>
+    <li><strong>Load into wheel</strong> applies the saved profile to the active
+        SET; <strong>Copy from wheel</strong> copies the current values into the
+        game's profile.</li>
     <li>When ETOL launches the game (or the watchdog starts the bridge), ETOL
-        applies the profile before the game script. It applies to the
-        <strong>active SET</strong>; ETOL does not change SET or touch
-        firmware.</li>
+        applies the profile before the game script, spacing and verifying each
+        write. It applies to the <strong>active SET</strong>; ETOL does not
+        change SET or touch firmware.</li>
   </ul>
   <p class="small muted"><code>SLOT</code> and <code>RESET</code> are not
   exposed by ETOL.</p>
@@ -625,6 +690,7 @@
   <ul>
     <li><strong>Show window</strong> (or left click on the icon).</li>
     <li>One submenu per simulator with <strong>Launch</strong> and <strong>Stop everything</strong>.</li>
+    <li>A <strong>Screens</strong> submenu with only the profiles for the active desktop, ordered by usage and with a checkmark on the active one.</li>
     <li><strong>Applications</strong>: open or close CrewChief and SimHub.</li>
     <li><strong>Quit</strong>: stops everything and closes ETOL.</li>
   </ul>
@@ -750,6 +816,7 @@
       <tr><td>Bottles, runners and prefixes</td><td><code>~/.var/app/com.usebottles.bottles/</code></td></tr>
       <tr><td>Installer downloads</td><td><code>~/Descargas/ETOL/</code></td></tr>
       <tr><td>Fanatec profiles</td><td><code>~/.config/etol/config.toml</code> (<code>[fanatec.profiles.&lt;game&gt;]</code>)</td></tr>
+      <tr><td>Monitor profiles</td><td><code>~/.config/etol/config.toml</code> (<code>[monitors]</code>) and <code>~/.config/etol/state/monitors-map.json</code></td></tr>
       <tr><td>Hardware udev rules</td><td><code>/etc/udev/rules.d/70-etol-dcpedals.rules</code> and <code>70-etol-fanatec.rules</code></td></tr>
     </tbody>
   </table>
@@ -763,7 +830,7 @@
 
 <footer>
   <div class="wrap">
-    <span>ETOL · Easy Telemetry On Linux · 0.6.0 · MIT</span>
+    <span>ETOL · Easy Telemetry On Linux · 0.7.0 · MIT</span>
     <span>
       <a href="https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux">GitHub</a> ·
       <a href="https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux/blob/main/README.md">README</a> ·

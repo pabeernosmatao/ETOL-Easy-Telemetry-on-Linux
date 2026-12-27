@@ -2,7 +2,7 @@
 
 **English** · [Español](README.es.md) · [User guide](docs/GUIDE.md)
 
-[![Version](https://img.shields.io/badge/version-0.6.0-38e1b0)](https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux/releases)
+[![Version](https://img.shields.io/badge/version-0.7.0-38e1b0)](https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux/releases)
 [![License](https://img.shields.io/badge/license-MIT-4aa8ff)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-8ea3b9)](#requirements)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24c8db)](https://tauri.app)
@@ -39,8 +39,11 @@ with one click.
   prepares the udev access rule and installs/launches the official DC Simracing
   utility in the ETOL bottle.
 - **Fanatec CSL DD** optional native configuration: reads and writes the tuning
-  menu exposed by `hid-fanatecff` (no Wine, no official app, no firmware) and
-  keeps a profile per installed game, loaded when the game starts.
+  menu exposed by `hid-fanatecff` (no Wine, no official app, no firmware), with
+  an **Active SET (live)** card that reflects the wheel and applies changes
+  immediately, per-game profiles applied live and at game start, load/copy
+  profile buttons and sliders that also respond to the mouse wheel in steps of
+  5.
 - **Atomic systems (Bazzite)**: stable support (no longer beta). Detects
   `rpm-ostree`, uses the system Bottles Flatpak, normalizes `/var/home` paths and
   adapts the USB/DC Pedals fixes to Atomic layouts.
@@ -49,9 +52,21 @@ with one click.
 - **Start with the session**: **Options → Start with the system** creates the
   XDG entry and opens ETOL in the tray at login, without opening the window.
 - **SimHub dashboards over the game** on KDE/KWin and Hyprland, with or without Gamescope.
-- **Window rules for simulators (beta)**: a wizard next to **Display settings**
-  to place any simulator on the selected monitors in Hyprland or KDE/KWin. The
-  dashboard overlay is not in beta.
+- **Screens**: dedicated tab with monitor profiles that turn displays on and off
+  on KDE Plasma, Hyprland, GNOME and niri. Shows the real layout, lets you create
+  unlimited profiles and enable them for several environments (profiles not
+  enabled stay hidden and are enabled when applied), switch between them from
+  the tray and adds **Options → Screens** (keep the last profile across
+  environments, reconfigure, renumber and open desktop display settings). When
+  started with the session the last applied profile is restored.
+- **Window rules for simulators (beta)**: a wizard next to **Steam parameters**
+  to place any simulator on the selected monitors in Hyprland or KDE/KWin, or
+  remove its border and rounded corners on niri (no multi-monitor geometry; the
+  top bar is configured in the shell). On niri, KDE Plasma and Hyprland, if the
+  monitor profile leaves a free monitor, SimHub and CrewChief open on it.
+  Dashboard overlays are stable on KDE and Hyprland; on **niri** dashboards and
+  overlays over the game are **beta/experimental** (overlays may not appear and
+  SimHub may have shutdown issues).
 - Collapsible cards that remember their state; interface in **Spanish, Catalan
   and English**.
 
@@ -111,7 +126,7 @@ The two installers are interactive (they are Windows installers), so you click
 |---|---|---|---|
 | **HF8 / ForceFeel** | haptic pad | USB `04d8:ee96` | detects it, links its COM port inside the Bottles bottle and writes the Windows keys SimHub needs |
 | **DC Pedals (DC2/DC3)** | pedals | USB HID `0444:20DC` | installs the official DC Simracing calibration utility, prepares the udev rule and fixes Wine's HID path. The utility only writes to the pedals when you press **Send settings** |
-| **Fanatec CSL DD** | wheelbase | USB HID `0eb7:0020` | native tuning through `hid-fanatecff` (fanatec-dkms): per-game profiles, sliders in Applications and an enable switch in Devices. No firmware |
+| **Fanatec CSL DD** | wheelbase | USB HID `0eb7:0020` | native tuning through `hid-fanatecff` (fanatec-dkms): per-game profiles, live Active SET, mouse-wheel sliders (steps of 5) and an enable switch in Devices. No firmware |
 
 Other Fanatec wheelbases supported by `hid-fanatecff` use the same card. DC
 Pedals and Fanatec are optional and disabled until you enable them.
@@ -123,16 +138,17 @@ Pedals and Fanatec are optional and disabled until you enable them.
 3. **Play.** Open the simulator and press **Launch**, or let the automatic
    watchdog do it when it sees the game.
 4. **Hardware (optional).** Enable DC Pedals and Fanatec in **Devices** and
-   prepare their access. For Fanatec, edit a profile per game in
-   **Applications → Fanatec CSL DD**; ETOL applies it when the game starts.
+   prepare their access. For Fanatec, use **Active SET (live)** or edit each
+   game's profile in **Applications → Fanatec CSL DD**: changes apply
+   immediately and the profile is also loaded when the game starts.
 
 ## Installation
 
 Download the AppImage from the latest release and make it executable:
 
 ```bash
-chmod +x ETOL-0.6.0-linux-x86_64-portable.AppImage
-./ETOL-0.6.0-linux-x86_64-portable.AppImage
+chmod +x ETOL-0.7.0-linux-x86_64-portable.AppImage
+./ETOL-0.7.0-linux-x86_64-portable.AppImage
 ```
 
 Two builds are published. Both are **x86_64** (`amd64` is just Debian's name
@@ -140,8 +156,8 @@ for the same architecture); the difference is whether WebKit is bundled:
 
 | Build | Size | WebKit | glibc | When to use |
 |---|---|---|---|---|
-| `ETOL-0.6.0-linux-x86_64-portable.AppImage` | ~6 MB | system | 2.39+ | Ubuntu 26.04, Fedora, Arch, CachyOS. Needs `libwebkit2gtk-4.1` |
-| `ETOL-0.6.0-linux-x86_64-full.AppImage` | ~111 MB | bundled | 2.44+ | Everything included; current rolling and desktop distros |
+| `ETOL-0.7.0-linux-x86_64-portable.AppImage` | ~6 MB | system | 2.39+ | Ubuntu 26.04, Fedora, Arch, CachyOS. Needs `libwebkit2gtk-4.1` |
+| `ETOL-0.7.0-linux-x86_64-full.AppImage` | ~111 MB | bundled | 2.44+ | Everything included; current rolling and desktop distros |
 
 The portable build needs `libwebkit2gtk-4.1` and `libgtk-3`:
 
@@ -154,7 +170,7 @@ sudo pacman -S webkit2gtk-4.1 gtk3                 # Arch/CachyOS
 Without FUSE2:
 
 ```bash
-./ETOL-0.6.0-linux-x86_64-portable.AppImage --appimage-extract-and-run
+./ETOL-0.7.0-linux-x86_64-portable.AppImage --appimage-extract-and-run
 ```
 
 ## Requirements
@@ -215,7 +231,7 @@ Everything except the overlay and the tray icon works on any desktop:
 | Feature | KDE Plasma | Hyprland | GNOME | niri / other Wayland |
 |---|---|---|---|---|
 | App, detection, bridges, SimHub/CrewChief | Yes | Yes | Yes | Yes |
-| Dashboards over the game | **Yes** (KWin rule, no gamescope) | **Yes** (Hyprland rules) | No | No |
+| Dashboards over the game | **Yes** (KWin rule, no gamescope) | **Yes** (Hyprland rules) | No | **Beta/experimental** (no overlay) |
 | Tray icon | Native | With a bar that has a tray module | With the AppIndicator extension | With a bar that has a tray module |
 | Close to tray | Yes | With the bar | With the extension | With the bar |
 
@@ -227,9 +243,13 @@ simulator leaves them behind it, and you can still bring them to the front or
 move them between screens normally (taskbar, Alt+Tab or the ETOL tray), while
 dashboards stay above the game. The LMU window adapts to three contiguous monitors or to the active
 monitor on a single screen. ETOL detects the desktop and picks the KWin or Hyprland rules automatically.
-Per-game simulator window rules are in **beta** (the dashboard overlay is not).
-GNOME and niri do not implement those rules, so there ETOL provides telemetry
-and apps but no overlay.
+Per-game simulator window rules are in **beta** (dashboard rules are stable on
+KDE/KWin and Hyprland). On **niri** dashboard and overlay support over the game
+is **beta/experimental**: overlays may not appear and SimHub may have shutdown
+issues; the other niri rules remove borders and rounded corners and prevent
+fullscreen, but cannot span several monitors, and the top bar is hidden from
+the shell. GNOME does not implement those rules, so there ETOL provides
+telemetry and apps but no overlay.
 
 ## Documentation
 

@@ -47,7 +47,7 @@ que ejecutar en una instalación nueva.
 | `hf8.com_port` | `COM33` |
 | `overlays.kwin` | `true` / `false` (dashboards con regla de KWin) |
 | `overlays.hyprland` | `true` / `false` (reglas de ventana de Hyprland) |
-| `window_rules.<escritorio>:<juego>` | regla creada desde Configuración de pantallas |
+| `window_rules.<escritorio>:<juego>` | regla creada desde Reglas de ventanas |
 | `games.<id>.path` | ruta de instalación del juego |
 | `games.<id>.prefix` | `compatdata/<appid>/pfx` |
 | `games.<id>.proton` | carpeta de Proton |
@@ -130,6 +130,29 @@ Juegos: `lmu`, `ams2`, `acevo`, `assetto`, `acc`, `rf2`, `dirt2`, `ets2`, `beamn
   `require("etol-games")` desde `hyprland.lua`; no se toca `dms/user.lua`.
 - KDE: regla en `~/.config/kwinrulesrc`; script opcional en
   `~/.local/share/kwin/scripts/etol-window-<juego>/` y habilitado en `kwinrc`.
+  Las reglas de pantalla completa y decoración usan `fullscreenrule=2` y
+  `decorationpolicyrule=2` (Force). El script espera a `fullscreenChanged` en
+  Wayland antes de fijar la geometría. Al arrancar ETOL se reescriben y
+  recargan las reglas KDE guardadas.
+- niri: `~/.config/niri/etol-games.kdl`, cargado con `include optional=true
+  "etol-games.kdl"` desde `config.kdl`. Quita borde/focus ring y esquinas
+  redondeadas; no puede abarcar varios monitores. La barra superior se configura
+  en el shell. El soporte de dashboards y overlays sobre el juego es
+  **beta/experimental**: los overlays pueden no mostrarse y SimHub puede dar
+  problemas al cerrar.
+
+## Volante Fanatec
+
+- Ajustes mediante `/sys/class/ftec_tuning` (`hid-fanatecff`); ETOL no cambia
+  de SET ni toca firmware.
+- Las escrituras esperan 25 ms y verifican el valor leído, con reintentos, para
+  evitar perder cambios cuando `hid-fanatecff` recibe varios reportes seguidos
+  (aplicar un perfil completo al arrancar el juego).
+- La interfaz tiene la ficha **SET activo (en vivo)**, perfiles por juego,
+  botones **Cargar en el volante** y **Copiar del volante**, y deslizadores que
+  responden a la rueda del ratón en pasos de 5 (10 en `SEN`, `brF` y `FEI`).
+- Reglas udev: `70-etol-fanatec.rules` para escritura y
+  `70-etol-fanatec-hidraw.rules` para acceso hidraw en Bazzite/Fedora.
 
 ## Estructura del proyecto
 

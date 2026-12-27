@@ -1,4 +1,4 @@
-//! Reglas de ventana por simulador para Hyprland y KDE/KWin.
+//! Reglas de ventana por simulador para Hyprland, KDE/KWin y niri.
 //!
 //! El asistente de Configuracion de pantallas guarda cada regla en
 //! `config.toml` (`[window_rules]`) y la escribe en el escritorio elegido:
@@ -9,11 +9,16 @@
 //! - KDE Plasma: una regla en `~/.config/kwinrulesrc` y, si se pide, un script
 //!   de KWin en `~/.local/share/kwin/scripts/etol-window-<juego>/` para juegos
 //!   que vuelven a pedir pantalla completa despues de abrirse.
+//! - niri: `~/.config/niri/etol-games.kdl`, cargado con `include` desde
+//!   `config.kdl`. Quita el borde/focus ring y las esquinas redondeadas de la
+//!   ventana del simulador. La barra superior pertenece al shell (layer-shell)
+//!   y no se puede ocultar desde una regla de ventana de niri; cada usuario
+//!   configura su auto-ocultado en su shell.
 
 use crate::config::{Config, WindowRuleConfig};
 use crate::detect::{self, GameDef};
 use crate::kwin;
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -22,6 +27,11 @@ use std::process::Command;
 const HYPR_GAMES_FILE: &str = "etol-games.lua";
 const HYPR_GAMES_BEGIN: &str = "-- ETOL_GAMES_BEGIN";
 const HYPR_GAMES_END: &str = "-- ETOL_GAMES_END";
+
+const NIRI_GAMES_FILE: &str = "etol-games.kdl";
+const NIRI_APPS_FILE: &str = "etol-apps.kdl";
+const NIRI_GAMES_BEGIN: &str = "// ETOL_NIRI_BEGIN";
+const NIRI_GAMES_END: &str = "// ETOL_NIRI_END";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MonitorInfo {
@@ -49,9 +59,11 @@ pub struct WindowRuleSetup {
     pub desktop: String,
     pub hyprland_available: bool,
     pub kwin_available: bool,
+    pub niri_available: bool,
     pub dms_present: bool,
     pub hyprland_games_path: String,
     pub kwin_rules_path: String,
+    pub niri_games_path: String,
     pub games: Vec<RuleGameInfo>,
     pub rules: Vec<WindowRuleConfig>,
 }
@@ -68,6 +80,15 @@ pub struct SaveRuleResult {
     pub rule: WindowRuleConfig,
     pub path: String,
     pub script: Option<String>,
+    pub message: String,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeleteRuleResult {
+    pub desktop: String,
+    pub game: String,
+    pub path: String,
     pub message: String,
     pub warnings: Vec<String>,
 }
@@ -138,10 +159,37 @@ fn game_match(game: &str) -> GameMatch {
     }
 }
 
+/// Empareja una ventana (app-id/titulo de niri, clase/titulo de Hyprland/KDE)
+/// con el simulador indicado.
+pub(crate) fn window_matches_game(game: &str, app_id: &str, title: &str) -> bool {
+    let Some(def) = detect::game_def(game) else {
+        return false;
+    };
+    let descriptor = game_match(def.id);
+    let app = app_id.trim();
+    let title = title.trim();
+    descriptor
+        .classes
+        .iter()
+        .any(|class| class.eq_ignore_ascii_case(app))
+        || descriptor
+            .titles
+            .iter()
+            .any(|expected| expected.eq_ignore_ascii_case(title))
+}
+
+/// Empareja una ventana con cualquiera de los simuladores conocidos.
+pub(crate) fn window_matches_any_game(app_id: &str, title: &str) -> bool {
+    detect::GAMES
+        .iter()
+        .any(|def| window_matches_game(def.id, app_id, title))
+}
+
 fn normalize_desktop(desktop: &str) -> String {
     match desktop.trim().to_lowercase().as_str() {
         "kde" | "kwin" | "plasma" => "kde".to_string(),
         "hyprland" | "hypr" => "hyprland".to_string(),
+        "niri" => "niri".to_string(),
         other => other.to_string(),
     }
 }
@@ -170,6 +218,54 @@ fn hyprland_games_path() -> Option<PathBuf> {
 
 fn kwin_rules_path() -> Option<PathBuf> {
     config_home().map(|dir| dir.join("kwinrulesrc"))
+}
+
+fn niri_main_config() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("NIRI_CONFIG") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    config_home()
+        .map(|dir| dir.join("niri/config.kdl"))
+        .filter(|path| path.is_file())
+}
+
+fn niri_games_path() -> Option<PathBuf> {
+    niri_main_config()
+        .and_then(|path| path.parent().map(|dir| dir.join(NIRI_GAMES_FILE)))
+}
+
+fn niri_apps_path() -> Option<PathBuf> {
+    niri_main_config()
+        .and_then(|path| path.parent().map(|dir| dir.join(NIRI_APPS_FILE)))
+}
+
+/// Escribe las reglas que abren SimHub y CrewChief en el monitor libre de niri.
+pub(crate) fn write_niri_apps(monitor: Option<&str>) -> Result<()> {
+    let Some(path) = niri_apps_path() else {
+        return Ok(());
+    };
+    let mut out = String::new();
+    out.push_str("// ETOL: colocacion de SimHub y CrewChief (gestionado por ETOL; no editar)\n");
+    if let Some(monitor) = monitor.map(str::trim).filter(|name| !name.is_empty()) {
+        let quoted = lua_string(monitor);
+        out.push_str("\nwindow-rule {\n");
+        out.push_str(
+            "    match app-id=r#\"(?i)^(steam_proton|simhubwpf[.]exe)$\"# title=r#\"(?i)^SimHub - \"#\n",
+        );
+        let _ = writeln!(out, "    open-on-output {quoted}");
+        out.push_str("}\n\nwindow-rule {\n");
+        out.push_str(
+            "    match app-id=r#\"(?i)^(steam_proton|crewchief.*[.]exe)$\"# title=r#\"(?i)^Crew ?Chief\"#\n",
+        );
+        let _ = writeln!(out, "    open-on-output {quoted}");
+        out.push_str("}\n");
+    }
+    write_if_changed(&path, &out)?;
+    ensure_niri_games_include()?;
+    Ok(())
 }
 
 fn dms_present() -> bool {
@@ -211,11 +307,15 @@ pub fn setup() -> Result<WindowRuleSetup> {
         desktop: system.desktop,
         hyprland_available: crate::hyprland::available(),
         kwin_available: kwin::available(),
+        niri_available: niri_main_config().is_some(),
         dms_present: dms_present(),
         hyprland_games_path: hyprland_games_path()
             .map(|path| path.display().to_string())
             .unwrap_or_default(),
         kwin_rules_path: kwin_rules_path()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default(),
+        niri_games_path: niri_games_path()
             .map(|path| path.display().to_string())
             .unwrap_or_default(),
         games,
@@ -257,26 +357,51 @@ pub fn detect_monitors(desktop: &str) -> Result<Vec<MonitorInfo>> {
             parse_hyprland_monitors(&String::from_utf8_lossy(&output.stdout))
         }
         "kde" => {
-            let tool = find_tool("kscreen-doctor", &["/usr/bin/kscreen-doctor", "/usr/local/bin/kscreen-doctor"])
-                .context("no se encontro kscreen-doctor")?;
-            let output = Command::new(tool)
-                .arg("-j")
-                .output()
-                .context("no se pudo ejecutar kscreen-doctor -j")?;
-            if !output.status.success() {
-                bail!(
-                    "kscreen-doctor fallo: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                );
-            }
-            let monitors = parse_kde_monitors(&String::from_utf8_lossy(&output.stdout))?;
-            if monitors.is_empty() {
-                bail!("kscreen-doctor no devolvio monitores (¿sesion KDE activa?)");
-            }
-            Ok(monitors)
+            let outputs = crate::monitors::kde::read_outputs().map_err(|error| anyhow!("{error}"))?;
+            monitor_infos_from_outputs(outputs, "KDE Plasma")
+        }
+        "niri" => {
+            let outputs =
+                crate::monitors::niri::read_outputs().map_err(|error| anyhow!("{error}"))?;
+            monitor_infos_from_outputs(outputs, "niri")
         }
         other => bail!("escritorio no soportado: {other}"),
     }
+}
+
+fn monitor_infos_from_outputs(
+    outputs: Vec<crate::monitors::Output>,
+    desktop: &str,
+) -> Result<Vec<MonitorInfo>> {
+    let mut monitors: Vec<MonitorInfo> = outputs
+        .into_iter()
+        .filter(|output| output.connected && output.enabled)
+        .map(|output| MonitorInfo {
+            focused: output.primary,
+            primary: output.primary,
+            name: output.name,
+            x: output.x,
+            y: output.y,
+            width: output.width.max(1) as u32,
+            height: output.height.max(1) as u32,
+            scale: output.scale,
+        })
+        .collect();
+    if monitors.is_empty() {
+        bail!("no se detectaron monitores en {desktop}");
+    }
+    monitors.sort_by(|a, b| {
+        a.y.cmp(&b.y)
+            .then_with(|| a.x.cmp(&b.x))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    if !monitors.iter().any(|monitor| monitor.focused) {
+        if let Some(first) = monitors.first_mut() {
+            first.focused = true;
+            first.primary = true;
+        }
+    }
+    Ok(monitors)
 }
 
 fn parse_hyprland_monitors(text: &str) -> Result<Vec<MonitorInfo>> {
@@ -333,89 +458,6 @@ fn parse_hyprland_monitors(text: &str) -> Result<Vec<MonitorInfo>> {
             first.primary = true;
         }
     }
-    Ok(monitors)
-}
-
-fn parse_kde_monitors(text: &str) -> Result<Vec<MonitorInfo>> {
-    let value: serde_json::Value =
-        serde_json::from_str(text).context("respuesta JSON invalida de kscreen-doctor")?;
-    let list = value
-        .get("outputs")
-        .and_then(serde_json::Value::as_array)
-        .context("kscreen-doctor no devolvio outputs")?;
-    let mut monitors = Vec::new();
-    for item in list {
-        if item
-            .get("connected")
-            .and_then(serde_json::Value::as_bool)
-            == Some(false)
-        {
-            continue;
-        }
-        if item
-            .get("enabled")
-            .and_then(serde_json::Value::as_bool)
-            == Some(false)
-        {
-            continue;
-        }
-        let name = item
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if name.is_empty() {
-            continue;
-        }
-        let geometry = item.get("geometry").unwrap_or(item);
-        let x = geometry
-            .get("x")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0) as i32;
-        let y = geometry
-            .get("y")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0) as i32;
-        let width = geometry
-            .get("width")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
-        let height = geometry
-            .get("height")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
-        if width <= 0 || height <= 0 {
-            continue;
-        }
-        let scale = item
-            .get("scale")
-            .and_then(|v| v.as_f64().or_else(|| v.as_i64().map(|n| n as f64)))
-            .unwrap_or(1.0);
-        let priority = item
-            .get("priority")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(999);
-        let primary = priority == 1
-            || item
-                .get("primary")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-        monitors.push(MonitorInfo {
-            name,
-            x,
-            y,
-            width: width as u32,
-            height: height as u32,
-            scale,
-            focused: primary,
-            primary,
-        });
-    }
-    monitors.sort_by(|a, b| {
-        a.y.cmp(&b.y)
-            .then_with(|| a.x.cmp(&b.x))
-            .then_with(|| a.name.cmp(&b.name))
-    });
     Ok(monitors)
 }
 
@@ -588,6 +630,177 @@ fn render_hyprland_rules(cfg: &Config) -> String {
     out
 }
 
+fn niri_simulator_matches() -> (String, String) {
+    let mut classes: Vec<String> = Vec::new();
+    let mut titles: Vec<String> = Vec::new();
+    for def in detect::GAMES {
+        let descriptor = game_match(def.id);
+        for class in descriptor.classes {
+            let escaped = regex_escape(&class.to_lowercase());
+            if !classes.contains(&escaped) {
+                classes.push(escaped);
+            }
+        }
+        for title in descriptor.titles {
+            let escaped = regex_escape(title);
+            if !titles.contains(&escaped) {
+                titles.push(escaped);
+            }
+        }
+    }
+    (
+        format!("(?i)^({})$", classes.join("|")),
+        format!("(?i)^({})$", titles.join("|")),
+    )
+}
+
+fn render_niri_rules(cfg: &Config) -> String {
+    let mut out = String::new();
+    out.push_str("// ETOL: reglas de ventana por juego (gestionado por ETOL; no editar)\n");
+    out.push_str("// La barra superior de niri es una superficie layer-shell del shell y no\n");
+    out.push_str("// se puede ocultar desde una regla de ventana. Configura su auto-ocultado\n");
+    out.push_str("// en tu shell (por ejemplo, en DMS).\n\n");
+
+    let (class_pattern, title_pattern) = niri_simulator_matches();
+    out.push_str("// Regla universal: quita borde/focus ring y esquinas redondeadas a los simuladores.\n");
+    out.push_str("window-rule {\n");
+    if !class_pattern.ends_with("^()$") {
+        let _ = writeln!(out, "    match app-id=r#\"{}\"#", class_pattern);
+    }
+    if !title_pattern.ends_with("^()$") {
+        let _ = writeln!(out, "    match title=r#\"{}\"#", title_pattern);
+    }
+    out.push_str("    draw-border-with-background false\n");
+    out.push_str("    geometry-corner-radius 0\n");
+    out.push_str("    clip-to-geometry true\n");
+    out.push_str("    focus-ring {\n        off\n    }\n");
+    out.push_str("    border {\n        off\n    }\n");
+    out.push_str("}\n\n");
+
+    for (key, rule) in &cfg.window_rules {
+        if rule.desktop != "niri" {
+            continue;
+        }
+        let Some(def) = detect::game_def(&rule.game) else {
+            continue;
+        };
+        let selected: Vec<&str> = rule
+            .monitors
+            .iter()
+            .map(|monitor| monitor.trim())
+            .filter(|monitor| !monitor.is_empty())
+            .collect();
+        let single_monitor = (selected.len() == 1).then_some(selected[0]);
+        let descriptor = game_match(def.id);
+        let _ = writeln!(out, "// {} ({})", def.name, key);
+        out.push_str("window-rule {\n");
+        if !descriptor.classes.is_empty() {
+            let _ = writeln!(
+                out,
+                "    match app-id=r#\"{}\"#",
+                class_regex(descriptor.classes)
+            );
+        }
+        if !descriptor.titles.is_empty() {
+            let _ = writeln!(
+                out,
+                "    match title=r#\"{}\"#",
+                title_regex(descriptor.titles)
+            );
+        }
+        if let Some(monitor) = single_monitor {
+            let _ = writeln!(out, "    open-on-output {}", lua_string(monitor));
+        }
+        out.push_str("    open-floating false\n");
+        out.push_str("    open-maximized true\n");
+        if rule.suppress_fullscreen {
+            out.push_str("    open-fullscreen false\n");
+        }
+        out.push_str("}\n\n");
+    }
+    out
+}
+
+fn niri_include_block() -> String {
+    format!(
+        "{NIRI_GAMES_BEGIN}\ninclude optional=true \"{NIRI_GAMES_FILE}\"\ninclude optional=true \"{NIRI_APPS_FILE}\"\n{NIRI_GAMES_END}\n"
+    )
+}
+
+fn has_niri_include(text: &str, file: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim();
+        if line.starts_with("//") {
+            return false;
+        }
+        line.starts_with("include") && line.contains(file)
+    })
+}
+
+fn has_niri_games_include(text: &str) -> bool {
+    has_niri_include(text, NIRI_GAMES_FILE)
+}
+
+fn update_niri_include(text: &str) -> String {
+    let block = niri_include_block();
+    if let (Some(start), Some(rel_end)) = (
+        text.find(NIRI_GAMES_BEGIN),
+        text.find(NIRI_GAMES_BEGIN)
+            .and_then(|start| text[start..].find(NIRI_GAMES_END)),
+    ) {
+        let mut end = start + rel_end + NIRI_GAMES_END.len();
+        if text[end..].starts_with('\n') {
+            end += 1;
+        }
+        return format!("{}{}{}", &text[..start], block, &text[end..]);
+    }
+    if has_niri_games_include(text) && has_niri_include(text, NIRI_APPS_FILE) {
+        return text.to_string();
+    }
+    if has_niri_games_include(text) || has_niri_include(text, NIRI_APPS_FILE) {
+        let mut updated = text.to_string();
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        if !has_niri_games_include(text) {
+            updated.push_str(&format!("include optional=true \"{NIRI_GAMES_FILE}\"\n"));
+        }
+        if !has_niri_include(text, NIRI_APPS_FILE) {
+            updated.push_str(&format!("include optional=true \"{NIRI_APPS_FILE}\"\n"));
+        }
+        return updated;
+    }
+    let mut updated = text.to_string();
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    if !updated.trim().is_empty() {
+        updated.push('\n');
+    }
+    updated.push_str(&block);
+    updated
+}
+
+fn ensure_niri_games_include() -> Result<()> {
+    let main = niri_main_config()
+        .context("no se encontro ~/.config/niri/config.kdl (o NIRI_CONFIG)")?;
+    let text = std::fs::read_to_string(&main)
+        .with_context(|| format!("no se pudo leer {}", main.display()))?;
+    let updated = update_niri_include(&text);
+    if updated != text {
+        std::fs::write(&main, updated)
+            .with_context(|| format!("no se pudo escribir {}", main.display()))?;
+    }
+    Ok(())
+}
+
+fn apply_niri(cfg: &Config) -> Result<PathBuf> {
+    let path = niri_games_path().context("no se pudo resolver la configuracion de niri")?;
+    write_if_changed(&path, &render_niri_rules(cfg))?;
+    ensure_niri_games_include()?;
+    Ok(path)
+}
+
 fn write_if_changed(path: &Path, content: &str) -> Result<()> {
     if let Ok(existing) = std::fs::read_to_string(path) {
         if existing == content {
@@ -701,6 +914,15 @@ fn ensure_kwin_order(rule_id: &str) -> Result<()> {
     kwin::set_value("kwinrulesrc", "General", "Order", &value)
 }
 
+fn remove_kwin_order_id(current: &str, rule_id: &str) -> String {
+    current
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty() && *item != rule_id)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn kwin_script_id(game: &str) -> String {
     format!("etol-window-{}", game.trim().to_lowercase())
 }
@@ -774,7 +996,11 @@ function enforce(window, reason) {{
             + " " + geometry.width + "x" + geometry.height);
 
         if (fullscreenBad) {{
+            // En Wayland salir de pantalla completa es asincrono. Hay que
+            // esperar a fullscreenChanged antes de fijar la geometria; si se
+            // hace en el mismo paso, KWin puede conservar la posicion antigua.
             window.fullScreen = false;
+            return;
         }}
         if (borderBad) {{
             window.noBorder = true;
@@ -896,7 +1122,8 @@ fn apply_kde_rule(
         if rule.desktop == "kde" { "KDE" } else { "Hyprland" }
     );
     kwin::set_value("kwinrulesrc", &id, "Description", &description)?;
-    kwin::set_value("kwinrulesrc", &id, "enabled", "true")?;
+    kwin::set_value("kwinrulesrc", &id, kwin::ENABLED_KEY, "true")?;
+    kwin::remove_legacy_enabled(&id);
 
     if !descriptor.classes.is_empty() {
         kwin::set_value("kwinrulesrc", &id, "wmclass", &class_regex(descriptor.classes))?;
@@ -931,7 +1158,8 @@ fn apply_kde_rule(
         "kwinrulesrc",
         &id,
         "decorationpolicyrule",
-        rule.borderless.then_some("1"),
+        // 2 = Force (1 es DontAffect y no aplica la regla).
+        rule.borderless.then_some("2"),
     )?;
     set_optional(
         "kwinrulesrc",
@@ -943,7 +1171,9 @@ fn apply_kde_rule(
         "kwinrulesrc",
         &id,
         "fullscreenrule",
-        rule.suppress_fullscreen.then_some("1"),
+        // 2 = Force: evita que el juego abra en pantalla completa antes de
+        // que el script pueda colocar la ventana en la region configurada.
+        rule.suppress_fullscreen.then_some("2"),
     )?;
     ensure_kwin_order(&id)?;
 
@@ -973,10 +1203,10 @@ pub fn save_rule(mut rule: WindowRuleConfig) -> Result<SaveRuleResult> {
         .with_context(|| format!("simulador desconocido: {}", rule.game))?;
     rule.game = def.id.to_string();
     rule.desktop = normalize_desktop(&rule.desktop);
-    if rule.desktop != "hyprland" && rule.desktop != "kde" {
+    if rule.desktop != "hyprland" && rule.desktop != "kde" && rule.desktop != "niri" {
         bail!("escritorio no soportado: {}", rule.desktop);
     }
-    if rule.width == 0 || rule.height == 0 {
+    if rule.desktop != "niri" && (rule.width == 0 || rule.height == 0) {
         bail!("la region debe tener ancho y alto mayores que cero");
     }
     if rule.width > 32768 || rule.height > 32768 {
@@ -996,6 +1226,10 @@ pub fn save_rule(mut rule: WindowRuleConfig) -> Result<SaveRuleResult> {
             (path.display().to_string(), None)
         }
         "kde" => apply_kde_rule(&rule, def, &mut warnings)?,
+        "niri" => {
+            let path = apply_niri(&cfg)?;
+            (path.display().to_string(), None)
+        }
         _ => unreachable!(),
     };
 
@@ -1027,6 +1261,111 @@ pub fn save_rule(mut rule: WindowRuleConfig) -> Result<SaveRuleResult> {
     })
 }
 
+fn remove_kwin_order_rule(rule_id: &str) -> Result<()> {
+    let current = kwin::get_value("kwinrulesrc", "General", "Order").unwrap_or_default();
+    let updated = remove_kwin_order_id(&current, rule_id);
+    if updated != current {
+        kwin::set_value("kwinrulesrc", "General", "Order", &updated)?;
+    }
+    Ok(())
+}
+
+fn remove_kde_rule(rule: &WindowRuleConfig) -> Result<()> {
+    let id = kwin_rule_id(&rule.desktop, &rule.game);
+    for key in [
+        "Description",
+        kwin::ENABLED_KEY,
+        kwin::LEGACY_ENABLED_KEY,
+        "wmclass",
+        "wmclassmatch",
+        "wmclasscomplete",
+        "title",
+        "titlematch",
+        "position",
+        "positionrule",
+        "size",
+        "sizerule",
+        "minsize",
+        "minsizerule",
+        "decorationpolicy",
+        "decorationpolicyrule",
+        "fullscreen",
+        "fullscreenrule",
+    ] {
+        if kwin::get_value("kwinrulesrc", &id, key).is_some() {
+            let _ = kwin::delete_value("kwinrulesrc", &id, key);
+        }
+    }
+    remove_kwin_order_rule(&id)?;
+
+    let script_id = kwin_script_id(&rule.game);
+    let data = data_home().context("no se pudo resolver ~/.local/share")?;
+    let script_dir = data.join("kwin/scripts").join(&script_id);
+    if script_dir.exists() {
+        kwin::set_value("kwinrc", "Plugins", &format!("{script_id}Enabled"), "false")?;
+        if kwin::available() {
+            let _ = kwin::qdbus(&["org.kde.KWin", "/Scripting", "unloadScript", &script_id]);
+        }
+        std::fs::remove_dir_all(&script_dir)
+            .with_context(|| format!("no se pudo borrar {}", script_dir.display()))?;
+    }
+    if kwin::available() {
+        let _ = kwin::reconfigure();
+    }
+    Ok(())
+}
+
+/// Elimina una regla guardada y limpia su integracion en el escritorio.
+pub fn delete_rule(desktop: &str, game: &str) -> Result<DeleteRuleResult> {
+    let desktop = normalize_desktop(desktop);
+    if desktop != "hyprland" && desktop != "kde" && desktop != "niri" {
+        bail!("escritorio no soportado: {desktop}");
+    }
+    let def = detect::game_def(game)
+        .with_context(|| format!("simulador desconocido: {game}"))?;
+    let mut cfg = Config::load()?;
+    let key = storage_key(&desktop, def.id);
+    let Some(rule) = cfg.window_rules.remove(&key) else {
+        bail!(
+            "no hay una regla guardada para {} en {}",
+            def.name,
+            desktop
+        );
+    };
+    cfg.save()?;
+
+    let path = match desktop.as_str() {
+        "hyprland" => {
+            let path = apply_hyprland(&cfg)?;
+            path.display().to_string()
+        }
+        "kde" => {
+            remove_kde_rule(&rule)?;
+            kwin_rules_path()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "kwinrulesrc".to_string())
+        }
+        "niri" => {
+            let path = apply_niri(&cfg)?;
+            path.display().to_string()
+        }
+        _ => unreachable!(),
+    };
+
+    crate::logs::info(
+        "reglas",
+        format!("{} eliminada para {} ({})", def.id, desktop, path),
+    );
+    let message = format!("Regla de {} eliminada en {}", def.name, desktop);
+    Ok(DeleteRuleResult {
+        desktop,
+        game: def.id.to_string(),
+        path,
+        message,
+        warnings: Vec::new(),
+    })
+}
+
 /// Al arrancar ETOL, vuelve a escribir el fragmento de Hyprland si hay reglas
 /// guardadas (por si el usuario rehizo su `hyprland.lua` o el fichero desaparecio).
 pub fn sync_saved(cfg: &Config) {
@@ -1039,6 +1378,36 @@ pub fn sync_saved(cfg: &Config) {
             crate::logs::warn(
                 "reglas",
                 format!("no se pudieron sincronizar las reglas de Hyprland: {error:#}"),
+            );
+        }
+    }
+    if cfg
+        .window_rules
+        .values()
+        .any(|rule| rule.desktop == "niri")
+    {
+        if let Err(error) = apply_niri(cfg) {
+            crate::logs::warn(
+                "reglas",
+                format!("no se pudieron sincronizar las reglas de niri: {error:#}"),
+            );
+        }
+    }
+    // Reescribe las reglas de KDE guardadas para actualizar reglas KWin y
+    // scripts (por ejemplo, tras actualizar ETOL).
+    for rule in cfg
+        .window_rules
+        .values()
+        .filter(|rule| rule.desktop == "kde")
+    {
+        let Some(def) = detect::game_def(&rule.game) else {
+            continue;
+        };
+        let mut warnings = Vec::new();
+        if let Err(error) = apply_kde_rule(rule, def, &mut warnings) {
+            crate::logs::warn(
+                "reglas",
+                format!("no se pudo sincronizar la regla de {} en KDE: {error:#}", def.id),
             );
         }
     }
@@ -1063,17 +1432,42 @@ mod tests {
     }
 
     #[test]
-    fn parses_kde_monitors() {
-        let monitors = parse_kde_monitors(
-            r#"{"outputs":[
-                {"name":"DP-1","connected":true,"enabled":true,"priority":1,"geometry":{"x":0,"y":1080,"width":2560,"height":1440},"scale":1},
-                {"name":"DP-2","connected":true,"enabled":false,"priority":2,"geometry":{"x":2560,"y":1080,"width":2560,"height":1440},"scale":1}
-            ]}"#,
+    fn builds_rule_monitors_from_enabled_outputs() {
+        let output = |name: &str, enabled: bool, priority: i64| crate::monitors::Output {
+            uuid: name.to_string(),
+            name: name.to_string(),
+            selector: name.to_string(),
+            connected: true,
+            enabled,
+            priority,
+            x: 0,
+            y: 1080,
+            width: 2560,
+            height: 1440,
+            scale: 1.0,
+            primary: priority == 1,
+        };
+        let monitors = monitor_infos_from_outputs(
+            vec![
+                output("DP-1", true, 1),
+                output("DP-2", false, 2),
+                output("DP-3", true, 3),
+            ],
+            "KDE Plasma",
         )
         .unwrap();
-        assert_eq!(monitors.len(), 1);
+        assert_eq!(monitors.len(), 2);
         assert_eq!(monitors[0].name, "DP-1");
         assert!(monitors[0].primary);
+        assert_eq!(monitors[1].name, "DP-3");
+    }
+
+    #[test]
+    fn removes_id_from_kwin_order() {
+        let current = "a,b,c";
+        assert_eq!(remove_kwin_order_id(current, "b"), "a,c");
+        assert_eq!(remove_kwin_order_id(current, "z"), "a,b,c");
+        assert_eq!(remove_kwin_order_id("", "a"), "");
     }
 
     #[test]
@@ -1111,6 +1505,64 @@ mod tests {
         assert!(text.contains("_etol_custom_rules[\"lmu\"] = true"));
         assert!(text.contains("dms ipc call bar"));
         assert!(text.contains("window.open"));
+    }
+
+    #[test]
+    fn renders_niri_game_rule_block() {
+        let mut cfg = Config::default();
+        cfg.window_rules.insert(
+            "niri:lmu".to_string(),
+            WindowRuleConfig {
+                game: "lmu".to_string(),
+                desktop: "niri".to_string(),
+                monitors: vec!["DP-2".into()],
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1440,
+                borderless: true,
+                suppress_fullscreen: true,
+                hide_dms_bars: false,
+                kwin_script: false,
+            },
+        );
+        let text = render_niri_rules(&cfg);
+        assert!(text.contains("window-rule {"));
+        assert!(text.contains("match app-id=r#\"(?i)^("));
+        assert!(text.contains("steam_app_2399420"));
+        assert!(text.contains("steam_app_1066890"));
+        assert!(text.contains("Euro Truck Simulator 2"));
+        assert!(text.contains("draw-border-with-background false"));
+        assert!(text.contains("geometry-corner-radius 0"));
+        assert!(text.contains("focus-ring {\n        off"));
+        assert!(text.contains("border {\n        off"));
+        assert!(text.contains("open-on-output \"DP-2\""));
+        assert!(text.contains("open-floating false"));
+        assert!(text.contains("open-maximized true"));
+        assert!(text.contains("open-fullscreen false"));
+        assert!(text.contains("layer-shell"));
+        assert!(!text.contains("dms ipc call"));
+    }
+
+    #[test]
+    fn niri_include_is_added_once_and_updated_in_place() {
+        let base = "layout {\n    gaps 4\n}\n";
+        let once = update_niri_include(base);
+        assert!(once.contains("include optional=true \"etol-games.kdl\""));
+        assert_eq!(update_niri_include(&once), once);
+        let manual = "include \"etol-games.kdl\"\nlayout {\n}\n";
+        let with_apps = update_niri_include(manual);
+        assert!(with_apps.contains("include \"etol-games.kdl\""));
+        assert!(with_apps.contains("include optional=true \"etol-apps.kdl\""));
+        assert_eq!(update_niri_include(&with_apps), with_apps);
+        let edited = once.replace(
+            "include optional=true \"etol-games.kdl\"",
+            "include \"old.kdl\"",
+        );
+        let fixed = update_niri_include(&edited);
+        assert!(fixed.contains("include optional=true \"etol-games.kdl\""));
+        assert!(fixed.contains("include optional=true \"etol-apps.kdl\""));
+        assert!(!fixed.contains("old.kdl"));
     }
 
     #[test]

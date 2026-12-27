@@ -10,11 +10,79 @@ const state = {
   snapshot: null,
   report: null,
   autostart: null,
+  monitor: null,
   paths: { config: "—", env: "—" },
   logsPath: "—",
   statusKey: "",
   lang: "es",
 };
+
+const monitorUi = {
+  mapOpen: (() => {
+    try {
+      return localStorage.getItem("etol.monitors.mapOpen") !== "0";
+    } catch (_) {
+      return true;
+    }
+  })(),
+  busy: null,
+  hiddenOpen: false,
+  dialog: null,
+};
+
+const MONITOR_BACKENDS = ["kde", "hyprland", "gnome", "niri"];
+
+function monitorBackendLabel(code) {
+  switch (code) {
+    case "kde":
+      return "KDE Plasma";
+    case "hyprland":
+      return "Hyprland";
+    case "gnome":
+      return "GNOME";
+    case "niri":
+      return "niri";
+    default:
+      return code;
+  }
+}
+
+function monitorSettingsTitle(backend) {
+  switch (backend) {
+    case "kde":
+      return t("Configuración de pantallas de KDE");
+    case "hyprland":
+      return t("Configuración de pantallas de Hyprland");
+    case "gnome":
+      return t("Configuración de pantallas de GNOME");
+    case "niri":
+      return t("Configuración de pantallas de niri");
+    default:
+      return t("Configuración de pantallas");
+  }
+}
+
+function monitorSettingsHint(backend) {
+  switch (backend) {
+    case "kde":
+      return t("Abre el panel de pantallas de Plasma.");
+    case "hyprland":
+      return t("Abre nwg-displays o el archivo de configuración de Hyprland.");
+    case "gnome":
+      return t("Abre el panel de pantallas de GNOME.");
+    case "niri":
+      return t("Abre el archivo de configuración activo de niri.");
+    default:
+      return t("Este escritorio no tiene un panel de pantallas compatible.");
+  }
+}
+
+function updateMonitorOptionText(backend) {
+  const label = $("#monitor-settings-label");
+  if (label) label.textContent = monitorSettingsTitle(backend);
+  const help = $("#monitor-settings-help");
+  if (help) help.textContent = monitorSettingsHint(backend);
+}
 
 const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -149,6 +217,8 @@ function setLanguage(lang) {
     renderOptions({ config: state.config });
     renderSystem(state.config.system);
   }
+  if (state.monitor) renderMonitors();
+  if (monitorUi.dialog) renderMonitorDialog();
   renderDisplayConfig();
   if ($("#window-rule-dialog")?.open) {
     renderRuleNote();
@@ -1272,10 +1342,43 @@ function fanatecControl(setting, writable, game = "") {
   </div>`;
 }
 
+const FANATEC_LIVE_OPEN_KEY = "etol.apps.fanatec.liveOpen";
+
+function fanatecLiveOpenPreference() {
+  try {
+    return localStorage.getItem(FANATEC_LIVE_OPEN_KEY) !== "0";
+  } catch (_) {
+    return true;
+  }
+}
+
+/** SET activo: valores reales del volante, actualizados en cada refresco. */
+function fanatecLiveSection(fan, writable) {
+  const controls = (fan.settings ?? [])
+    .map((setting) => fanatecControl(setting, writable))
+    .join("");
+  return `<details class="fanatec-game" data-fanatec-live>
+    <summary class="fanatec-game-head">
+      <span class="fanatec-game-name">${esc(t("SET activo (en vivo)"))}</span>
+      <span class="tag ok">${esc(t("En vivo"))}</span>
+      <span class="chevron" aria-hidden="true">›</span>
+    </summary>
+    <div class="fanatec-game-body">
+      <p class="option-help">${esc(
+        t(
+          "Estos deslizadores actúan sobre el volante ahora mismo y se actualizan al cambiarlo desde el propio volante.",
+        ),
+      )}</p>
+      <div class="settings-grid">${controls}</div>
+    </div>
+  </details>`;
+}
+
 /** Perfil de un juego: desplegable con sus propios deslizables. */
 function fanatecGameSection(fan, game, writable) {
   const profile = fan.profiles?.[game.id] ?? {};
   const hasProfile = Object.keys(profile).length > 0;
+  const canApply = writable && hasProfile;
   const running = Boolean(game.bridge_running);
   const tagText = running
     ? t("En marcha")
@@ -1312,6 +1415,14 @@ function fanatecGameSection(fan, game, writable) {
     </summary>
     <div class="fanatec-game-body">
       <div class="settings-grid">${controls}</div>
+      <div class="fanatec-game-actions">
+        <button class="btn" data-fanatec-apply="${id}"${canApply ? "" : " disabled"}>
+          <span class="icon">⬇</span> ${esc(t("Cargar en el volante"))}
+        </button>
+        <button class="btn ghost" data-fanatec-copy="${id}">
+          <span class="icon">⧉</span> ${esc(t("Copiar del volante"))}
+        </button>
+      </div>
     </div>
   </details>`;
 }
@@ -1349,7 +1460,9 @@ function renderFanatecConfig(fan, enabled) {
         : !ready
           ? t("El driver no expone el menú de tuning.")
           : writable
-            ? t("Los ajustes se guardan por juego y se cargan al arrancar el juego.")
+            ? t(
+                "Los ajustes se guardan por juego, se aplican en vivo y se cargan al arrancar el juego.",
+              )
             : t("Solo lectura: los ajustes se leen del volante. Cambia de SET en el propio volante.");
   }
   const access = $("#btn-fanatec-access");
@@ -1388,6 +1501,7 @@ function renderFanatecConfig(fan, enabled) {
     : "";
 
   const games = (state.snapshot?.games ?? []).filter((game) => game.installed);
+  const live = fanatecLiveSection(fan, writable);
   const sections = games
     .map((game) => fanatecGameSection(fan, game, writable))
     .join("");
@@ -1399,11 +1513,27 @@ function renderFanatecConfig(fan, enabled) {
 
   // Conserva que un juego estuviera desplegado tras guardar o refrescar.
   const openGames = new Set(
-    [...box.querySelectorAll("details.fanatec-game[open]")].map(
+    [...box.querySelectorAll("details.fanatec-game[open]:not([data-fanatec-live])")].map(
       (details) => details.dataset.fanatecGame,
     ),
   );
-  box.innerHTML = header + sections + empty;
+  const liveWasOpen =
+    box.querySelector("[data-fanatec-live]")?.open ?? fanatecLiveOpenPreference();
+  box.innerHTML = header + live + sections + empty;
+  const liveDetails = box.querySelector("[data-fanatec-live]");
+  if (liveDetails) {
+    liveDetails.open = liveWasOpen;
+    liveDetails.addEventListener("toggle", () => {
+      try {
+        localStorage.setItem(
+          FANATEC_LIVE_OPEN_KEY,
+          liveDetails.open ? "1" : "0",
+        );
+      } catch (_) {
+        // sin almacenamiento local: solo afecta a esta sesion
+      }
+    });
+  }
   box.querySelectorAll("details.fanatec-game").forEach((details) => {
     if (openGames.has(details.dataset.fanatecGame)) details.open = true;
   });
@@ -1430,6 +1560,40 @@ function bindFanatecControls() {
     }
   });
 
+  // Rueda del raton sobre un deslizador: pasos de 5 (o el paso nativo si el
+  // driver solo admite multiplos mayores, como 10). Se agrupa el cambio para
+  // no lanzar una escritura por cada muesca de la rueda.
+  const wheelTimers = new WeakMap();
+  box.addEventListener(
+    "wheel",
+    (event) => {
+      const input = event.target.closest('input[type="range"][data-fanatec-key]');
+      if (!input || input.disabled || !event.deltaY) return;
+      event.preventDefault();
+      const nativeStep = Number(input.step) || 1;
+      const delta = nativeStep > 5 ? nativeStep : 5;
+      const min = Number(input.min);
+      const max = Number(input.max);
+      const current = Number(input.value);
+      const direction = event.deltaY < 0 ? 1 : -1;
+      const next = Math.max(min, Math.min(max, current + direction * delta));
+      if (next === current) return;
+      input.value = String(next);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const pending = wheelTimers.get(input);
+      if (pending) clearTimeout(pending);
+      wheelTimers.set(
+        input,
+        setTimeout(() => {
+          wheelTimers.delete(input);
+          if (!input.isConnected || input.disabled) return;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        }, 180),
+      );
+    },
+    { passive: false },
+  );
+
   box.addEventListener("change", async (event) => {
     const input = event.target.closest("[data-fanatec-key]");
     if (!input) return;
@@ -1441,7 +1605,22 @@ function bindFanatecControls() {
     try {
       if (game) {
         await call("set_fanatec_profile", { game, key, value });
-        toast(t("Perfil guardado"), "ok");
+        let applied = null;
+        let applyError = null;
+        try {
+          applied = await call("set_fanatec_setting", { key, value });
+        } catch (error) {
+          applyError = error;
+        }
+        const tile = input.closest("[data-fanatec-setting]");
+        const out = tile?.querySelector("[data-fanatec-value]");
+        if (applied != null && out) {
+          out.textContent = fanatecFormat(input.dataset.fanatecKind, applied);
+          toast(t("Perfil guardado y aplicado al volante"), "ok");
+        } else {
+          toast(t("Perfil guardado"), "ok");
+          if (applyError) fail(applyError);
+        }
       } else {
         const applied = await call("set_fanatec_setting", { key, value });
         const tile = input.closest("[data-fanatec-setting]");
@@ -1470,11 +1649,48 @@ function bindFanatecControls() {
   );
 
   box.addEventListener("click", async (event) => {
+    const apply = event.target.closest("[data-fanatec-apply]");
+    const copy = event.target.closest("[data-fanatec-copy]");
     const save = event.target.closest("[data-fanatec-save-file]");
     const load = event.target.closest("[data-fanatec-load-file]");
-    if (save || load) {
+    if (apply || copy || save || load) {
       event.preventDefault();
       event.stopPropagation();
+    }
+
+    if (apply) {
+      apply.disabled = true;
+      try {
+        const applied = await call("apply_fanatec_profile", {
+          game: apply.dataset.fanatecApply,
+        });
+        toast(
+          applied > 0
+            ? tf("{0} ajustes cargados en el volante", applied)
+            : t("No hay perfil guardado para este juego."),
+          "ok",
+        );
+        await refreshStatus(true);
+      } catch (error) {
+        fail(error);
+        apply.disabled = false;
+      }
+      return;
+    }
+
+    if (copy) {
+      copy.disabled = true;
+      try {
+        await call("copy_fanatec_profile", {
+          game: copy.dataset.fanatecCopy,
+        });
+        toast(t("Perfil copiado del volante"), "ok");
+        await refreshStatus(true);
+      } catch (error) {
+        fail(error);
+        copy.disabled = false;
+      }
+      return;
     }
 
     if (save) {
@@ -2422,6 +2638,9 @@ function renderOptions(payload = {}) {
         ? overlays.kwin !== false
         : false;
   overlayInput.disabled = !overlaySupported;
+  $("#opt-share-last-profile").checked =
+    cfg.monitors?.share_last_profile !== false;
+  updateMonitorOptionText(state.monitor?.backend ?? desktop);
   renderDaemonGames();
 
   const path = payload.logs_path ?? state.logsPath;
@@ -2432,7 +2651,14 @@ function renderOptions(payload = {}) {
 }
 
 function showTab(name) {
-  const tabs = ["juegos", "aplicaciones", "dispositivos", "diagnostico", "opciones"];
+  const tabs = [
+    "juegos",
+    "aplicaciones",
+    "monitores",
+    "dispositivos",
+    "diagnostico",
+    "opciones",
+  ];
   const tab = tabs.includes(name) ? name : "juegos";
   document.querySelectorAll("[data-tab]").forEach((button) => {
     button.classList.toggle("active", button.dataset.tab === tab);
@@ -2440,7 +2666,14 @@ function showTab(name) {
   document.querySelectorAll("[data-panel]").forEach((panel) => {
     panel.hidden = panel.dataset.panel !== tab;
   });
-  if (tab === "opciones" && state.config) refreshAutostart();
+  if (tab === "opciones") {
+    if (state.config) refreshAutostart();
+    if (state.config && !state.monitor) refreshMonitors();
+  }
+  if (tab === "monitores") {
+    if (state.config) refreshMonitors();
+    else if (state.monitor) renderMonitors();
+  }
   try {
     localStorage.setItem("etol.tab", tab);
   } catch (_) {
@@ -2520,6 +2753,10 @@ async function applyBootstrap(payload) {
   renderSystem(payload.config?.system);
   setLanguage(state.lang);
   await Promise.all([refreshStatus(true), refreshDoctor(), refreshAutostart()]);
+  const activeTab = document.querySelector(".tab.active")?.dataset.tab;
+  if (activeTab === "monitores" || activeTab === "opciones") {
+    refreshMonitors();
+  }
 }
 
 /* --------------------------------------------------------------- acciones */
@@ -3609,6 +3846,17 @@ function defaultRuleMonitors(monitors) {
   return focused ? [focused.name] : [];
 }
 
+function defaultRuleMonitorsFor(desktop, monitors) {
+  if (desktop === "niri") {
+    const focused =
+      monitors.find((monitor) => monitor.focused) ??
+      monitors.find((monitor) => monitor.primary) ??
+      monitors[0];
+    return focused ? [focused.name] : [];
+  }
+  return defaultRuleMonitors(monitors);
+}
+
 function selectedRuleMonitors() {
   return ruleMonitors.filter((monitor) => ruleSelectedMonitors.has(monitor.name));
 }
@@ -3710,6 +3958,12 @@ function updateRuleVisibility() {
   }
   const scriptWrap = $("#rule-script-wrap");
   if (scriptWrap) scriptWrap.hidden = ruleDesktop !== "kde";
+  const monitorRow = $("#rule-monitor-row");
+  if (monitorRow) monitorRow.hidden = false;
+  const geometryRow = document.querySelector(".rule-geometry");
+  if (geometryRow) geometryRow.hidden = ruleDesktop === "niri";
+  const borderlessWrap = $("#rule-borderless-wrap");
+  if (borderlessWrap) borderlessWrap.hidden = ruleDesktop === "niri";
   updateRuleResolution();
 }
 
@@ -3720,13 +3974,19 @@ function renderRuleNote() {
   if (ruleDesktop === "hyprland") {
     const path = ruleSetup.hyprland_games_path || "~/.config/hypr/etol-games.lua";
     text = tf(
-      'Se guardará en {0} y se cargará con require("etol-games") desde hyprland.lua. No se modifica ~/.config/hypr/dms/user.lua.',
+      'Se guardará en {0} y se cargará con require("etol-games") desde hyprland.lua. No se modifica ~/.config/hypr/dms/user.lua. Si el perfil de monitores activo deja un monitor libre, SimHub y CrewChief se abrirán en él.',
+      path
+    );
+  } else if (ruleDesktop === "niri") {
+    const path = ruleSetup.niri_games_path || "~/.config/niri/etol-games.kdl";
+    text = tf(
+      "Se guardará en {0} y se cargará con include desde config.kdl. En niri la regla quita el borde y las esquinas redondeadas del simulador y evita que abra en pantalla completa; no puede abarcar varios monitores. Marca el monitor del juego: ETOL abrirá SimHub y CrewChief en otro monitor libre si lo hay. La barra superior se oculta desde la configuración de tu shell (por ejemplo, auto-ocultar en DMS).",
       path
     );
   } else {
     const path = ruleSetup.kwin_rules_path || "~/.config/kwinrulesrc";
     text = tf(
-      "Se guardará en {0}. El script opcional se instala en ~/.local/share/kwin/scripts.",
+      "Se guardará en {0}. El script opcional se instala en ~/.local/share/kwin/scripts. Si el perfil de monitores activo deja un monitor libre, SimHub y CrewChief se abrirán en él.",
       path
     );
   }
@@ -3734,12 +3994,13 @@ function renderRuleNote() {
     text += ` ${t("Ya existe una regla para este simulador; al crear se actualizará.")}`;
   }
   note.textContent = text;
+  const saved = ruleSaved(ruleDesktop, ruleCurrentGame());
   const button = $("#btn-create-window-rule");
   if (button) {
-    button.textContent = ruleSaved(ruleDesktop, ruleCurrentGame())
-      ? t("Actualizar regla")
-      : t("Crear regla");
+    button.textContent = saved ? t("Actualizar regla") : t("Crear regla");
   }
+  const deleteButton = $("#btn-delete-window-rule");
+  if (deleteButton) deleteButton.hidden = !saved;
 }
 
 async function loadRuleMonitors(resetSelection) {
@@ -3762,14 +4023,18 @@ async function loadRuleMonitors(resetSelection) {
     setRuleOptions(saved);
   } else {
     if (resetSelection) {
-      ruleSelectedMonitors = new Set(defaultRuleMonitors(ruleMonitors));
+      ruleSelectedMonitors = new Set(
+        defaultRuleMonitorsFor(ruleDesktop, ruleMonitors)
+      );
     } else {
       const available = new Set(ruleMonitors.map((monitor) => monitor.name));
       ruleSelectedMonitors = new Set(
         [...ruleSelectedMonitors].filter((name) => available.has(name))
       );
       if (!ruleSelectedMonitors.size) {
-        ruleSelectedMonitors = new Set(defaultRuleMonitors(ruleMonitors));
+        ruleSelectedMonitors = new Set(
+          defaultRuleMonitorsFor(ruleDesktop, ruleMonitors)
+        );
       }
     }
     renderRuleMonitors();
@@ -3807,13 +4072,19 @@ async function openWindowRuleDialog() {
     (ruleSetup.games ?? [])[0];
   if (preferred) select.value = preferred.id;
   ruleDesktop =
-    ruleSetup.desktop === "kde"
-      ? "kde"
-      : ruleSetup.desktop === "hyprland"
-        ? "hyprland"
-        : ruleSetup.hyprland_available
+    ruleSetup.desktop === "niri" && ruleSetup.niri_available
+      ? "niri"
+      : ruleSetup.desktop === "kde"
+        ? "kde"
+        : ruleSetup.desktop === "hyprland"
           ? "hyprland"
-          : "kde";
+          : ruleSetup.hyprland_available
+            ? "hyprland"
+            : ruleSetup.kwin_available
+              ? "kde"
+              : ruleSetup.niri_available
+                ? "niri"
+                : "kde";
   $("#rule-status").hidden = true;
   $("#rule-status").classList.remove("error");
   await loadRuleMonitors(true);
@@ -3846,7 +4117,9 @@ $("#rule-game").addEventListener("change", () => {
     setRuleOptions(saved);
   } else {
     if (!selectedRuleMonitors().length) {
-      ruleSelectedMonitors = new Set(defaultRuleMonitors(ruleMonitors));
+      ruleSelectedMonitors = new Set(
+        defaultRuleMonitorsFor(ruleDesktop, ruleMonitors)
+      );
       renderRuleMonitors();
       updateGeometryFromMonitors();
     }
@@ -3882,12 +4155,12 @@ $("#btn-create-window-rule").addEventListener("click", async (event) => {
     y: Number($("#rule-y").value) || 0,
     width: Number($("#rule-width").value) || 0,
     height: Number($("#rule-height").value) || 0,
-    borderless: $("#rule-borderless").checked,
+    borderless: ruleDesktop === "niri" ? true : $("#rule-borderless").checked,
     suppress_fullscreen: $("#rule-suppress").checked,
     hide_dms_bars: ruleDesktop === "hyprland" && $("#rule-dms-bars").checked,
     kwin_script: ruleDesktop === "kde" && $("#rule-kwin-script").checked,
   };
-  if (rule.width <= 0 || rule.height <= 0) {
+  if (ruleDesktop !== "niri" && (rule.width <= 0 || rule.height <= 0)) {
     toast("Indica un ancho y alto válidos.", "error");
     return;
   }
@@ -3932,6 +4205,76 @@ $("#btn-create-window-rule").addEventListener("click", async (event) => {
   }
 });
 
+function ruleDesktopLabel(code) {
+  if (code === "kde") return "KDE Plasma";
+  if (code === "niri") return "niri";
+  return "Hyprland";
+}
+
+function confirmDeleteWindowRule() {
+  const game = ruleCurrentGame();
+  const saved = ruleSaved(ruleDesktop, game);
+  if (!saved) return;
+  const info = ruleGameInfo(game);
+  openModal({
+    title: t("¿Borrar la regla?"),
+    text: tf(
+      "Se eliminará la regla de {0} para {1}.",
+      info?.name ?? game,
+      ruleDesktopLabel(ruleDesktop)
+    ),
+    actions: [
+      { label: t("Cancelar"), onClick: () => $("#modal").close() },
+      {
+        label: t("Sí, borrar"),
+        onClick: () => {
+          $("#modal").close();
+          deleteWindowRule(game);
+        },
+      },
+    ],
+  });
+}
+
+async function deleteWindowRule(game) {
+  const status = $("#rule-status");
+  const button = $("#btn-delete-window-rule");
+  if (button) button.disabled = true;
+  try {
+    const result = await call("delete_window_rule", {
+      desktop: ruleDesktop,
+      game,
+    });
+    ruleSetup.rules = (ruleSetup.rules ?? []).filter(
+      (item) =>
+        !(item.desktop === result.desktop && item.game === result.game)
+    );
+    const info = ruleGameInfo(game);
+    const message = tf("Regla de {0} eliminada", info?.name ?? game);
+    const lines = [message, tf("Guardado en {0}", result.path)];
+    for (const warning of result.warnings ?? []) {
+      lines.push(tf("Aviso: {0}", warning));
+    }
+    status.textContent = lines.join("\n");
+    status.classList.remove("error");
+    status.hidden = false;
+    toast(message, "ok");
+    renderRuleNote();
+  } catch (error) {
+    status.textContent =
+      typeof error === "string" ? error : error?.message ?? String(error);
+    status.classList.add("error");
+    status.hidden = false;
+    fail(error);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+$("#btn-delete-window-rule").addEventListener("click", () => {
+  confirmDeleteWindowRule();
+});
+
 $("#window-rule-close").addEventListener("click", () => {
   $("#window-rule-dialog").close();
 });
@@ -3945,6 +4288,769 @@ $("#window-rule-dialog").addEventListener("click", (event) => {
     $("#window-rule-dialog").close();
   }
 });
+
+/* ------------------------------------------------------------- monitores */
+
+function monitorScreenCount(n) {
+  if (state.lang === "ca") {
+    return n === 1 ? "1 pantalla" : `${n} pantalles`;
+  }
+  if (state.lang === "en") {
+    return n === 1 ? "1 screen" : `${n} screens`;
+  }
+  return n === 1 ? "1 pantalla" : `${n} pantallas`;
+}
+
+function monitorMissingCountText(n) {
+  if (state.lang === "ca") {
+    return n === 1 ? "1 no connectada" : `${n} no connectades`;
+  }
+  if (state.lang === "en") {
+    return n === 1 ? "1 not connected" : `${n} not connected`;
+  }
+  return n === 1 ? "1 no conectada" : `${n} no conectadas`;
+}
+
+function monitorKeepDisconnected(n) {
+  if (state.lang === "ca") {
+    return `${n} pantalla${n === 1 ? "" : "s"} no connectada${n === 1 ? "" : "s"} es conservarà${n === 1 ? "" : "n"}.`;
+  }
+  if (state.lang === "en") {
+    return `${n} unconnected screen${n === 1 ? "" : "s"} will be kept.`;
+  }
+  return `${n} pantalla${n === 1 ? "" : "s"} no conectada${n === 1 ? "" : "s"} se conservará${n === 1 ? "" : "n"}.`;
+}
+
+function monitorStateLabel(enabled) {
+  return enabled ? t("Encendida") : t("Apagada");
+}
+
+function paintMonitorMap(container, screens, options = {}) {
+  if (!container) return;
+  const selected = options.selected ?? null;
+  const interactive = options.interactive === true;
+  const visible = (screens ?? []).filter(
+    (screen) => screen.width > 0 && screen.height > 0
+  );
+  container.innerHTML = "";
+  if (!visible.length) {
+    container.classList.add("screen-map-empty");
+    container.innerHTML = `<div><span class="monitor-empty-icon">▣</span><span>${esc(
+      t("No hay pantallas conectadas que mostrar.")
+    )}</span></div>`;
+    return;
+  }
+  container.classList.remove("screen-map-empty");
+
+  const width = container.clientWidth || 760;
+  const height = container.clientHeight || 270;
+  const padding = 22;
+  const minX = Math.min(...visible.map((screen) => screen.x));
+  const minY = Math.min(...visible.map((screen) => screen.y));
+  const maxX = Math.max(...visible.map((screen) => screen.x + screen.width));
+  const maxY = Math.max(...visible.map((screen) => screen.y + screen.height));
+  const totalWidth = Math.max(1, maxX - minX);
+  const totalHeight = Math.max(1, maxY - minY);
+  const availableWidth = Math.max(1, width - padding * 2);
+  const availableHeight = Math.max(1, height - padding * 2);
+  const scale = Math.min(availableWidth / totalWidth, availableHeight / totalHeight);
+  const canvasWidth = totalWidth * scale;
+  const canvasHeight = totalHeight * scale;
+
+  const canvas = document.createElement("div");
+  canvas.className = "screen-map-canvas";
+  canvas.style.width = `${canvasWidth}px`;
+  canvas.style.height = `${canvasHeight}px`;
+  canvas.style.left = `${(width - canvasWidth) / 2}px`;
+  canvas.style.top = `${(height - canvasHeight) / 2}px`;
+
+  const ordered = [...visible].sort(
+    (a, b) =>
+      (a.number ?? Number.MAX_SAFE_INTEGER) -
+        (b.number ?? Number.MAX_SAFE_INTEGER) || a.x - b.x
+  );
+
+  for (const screen of ordered) {
+    const tileWidth = screen.width * scale;
+    const tileHeight = screen.height * scale;
+    const isSelected = selected ? selected.has(screen.uuid) : false;
+    const compact = tileWidth < 128 || tileHeight < 76;
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = [
+      "screen-tile",
+      screen.enabled ? "is-on" : "is-off",
+      isSelected ? "is-selected" : "",
+      interactive ? "is-interactive" : "",
+      compact ? "is-compact" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    tile.style.left = `${(screen.x - minX) * scale}px`;
+    tile.style.top = `${(screen.y - minY) * scale}px`;
+    tile.style.width = `${tileWidth}px`;
+    tile.style.height = `${tileHeight}px`;
+    tile.tabIndex = interactive ? 0 : -1;
+    tile.title = `${screen.name} · ${screen.width}×${screen.height}`;
+    if (interactive) {
+      tile.setAttribute("aria-pressed", String(isSelected));
+      tile.addEventListener("click", () => options.onToggle?.(screen.uuid));
+    }
+    tile.innerHTML = `
+      <span class="screen-tile-head">
+        <span class="screen-number">${screen.number ?? "?"}${
+          screen.primary ? '<i class="screen-primary-dot"></i>' : ""
+        }</span>
+        ${
+          interactive
+            ? `<span class="screen-checkbox ${isSelected ? "is-on" : ""}">${
+                isSelected ? "✓" : ""
+              }</span>`
+            : ""
+        }
+      </span>
+      <span class="screen-tile-body">
+        <strong>${esc(screen.name)}</strong>
+        <span>${screen.width} × ${screen.height}</span>
+      </span>
+      <span class="screen-tile-foot">
+        <i class="screen-state-dot"></i>${esc(monitorStateLabel(screen.enabled))}
+      </span>`;
+    canvas.appendChild(tile);
+  }
+  container.appendChild(canvas);
+}
+
+function renderMonitors() {
+  const data = state.monitor;
+  if (!data) return;
+  const screens = data.screens ?? [];
+  const profiles = data.profiles ?? [];
+  const hiddenProfiles = data.hidden_profiles ?? [];
+  const enabledCount = screens.filter((screen) => screen.enabled).length;
+  const active = profiles.find((profile) => profile.id === data.active_profile_id) ?? null;
+
+  const backendTag = $("#monitor-options-backend");
+  if (backendTag) backendTag.textContent = data.backend_label || "—";
+  updateMonitorOptionText(data.backend);
+  const shareToggle = $("#opt-share-last-profile");
+  if (shareToggle) shareToggle.checked = data.share_last_profile !== false;
+
+  const hiddenButton = $("#btn-monitor-hidden");
+  if (hiddenProfiles.length === 0) monitorUi.hiddenOpen = false;
+  if (hiddenButton) {
+    hiddenButton.hidden = hiddenProfiles.length === 0;
+    hiddenButton.textContent = monitorUi.hiddenOpen
+      ? tf("Ocultar ocultos ({0})", hiddenProfiles.length)
+      : tf("Mostrar ocultos ({0})", hiddenProfiles.length);
+    hiddenButton.setAttribute("aria-expanded", String(monitorUi.hiddenOpen));
+  }
+
+  const errorNode = $("#monitor-error");
+  if (errorNode) {
+    if (data.backend_error) {
+      errorNode.textContent = tf(
+        "No se pudieron detectar las pantallas: {0}",
+        data.backend_error
+      );
+      errorNode.hidden = false;
+    } else {
+      errorNode.hidden = true;
+      errorNode.textContent = "";
+    }
+  }
+
+  const summary = $("#monitor-summary");
+  if (summary) {
+    summary.textContent = tf(
+      "{0} conectadas · {1} encendidas",
+      screens.length,
+      enabledCount
+    );
+  }
+  const activeName = $("#monitor-active-name");
+  if (activeName) activeName.textContent = active ? active.name : t("Ninguno");
+
+  const toggle = $("#btn-monitor-toggle");
+  if (toggle) {
+    toggle.textContent = monitorUi.mapOpen ? t("Ocultar mapa") : t("Mostrar mapa");
+  }
+  const mapWrap = $("#monitor-map-wrap");
+  if (mapWrap) mapWrap.hidden = !monitorUi.mapOpen;
+  if (monitorUi.mapOpen) {
+    paintMonitorMap($("#monitor-map"), screens, {
+      selected: active ? new Set(active.screens) : null,
+      interactive: false,
+    });
+  }
+
+  const empty = $("#monitor-empty");
+  const container = $("#monitor-profiles");
+  if (!container) return;
+  if (empty) empty.hidden = profiles.length > 0;
+
+  const screenByUuid = new Map(screens.map((screen) => [screen.uuid, screen]));
+  const busy = monitorUi.busy;
+  const compareProfiles = (a, b) =>
+    a.name.localeCompare(b.name, state.lang, {
+      sensitivity: "base",
+      numeric: true,
+    });
+  const renderCard = (profile, hidden) => {
+    const isActive = !hidden && profile.id === data.active_profile_id;
+    const missing = profile.screens.filter((uuid) => !screenByUuid.has(uuid)).length;
+    const chips = profile.screens
+      .map((uuid) => {
+        const screen = screenByUuid.get(uuid);
+        return screen
+          ? `<span class="screen-chip"><b>${screen.number ?? "?"}</b>${esc(
+              screen.name
+            )}</span>`
+          : `<span class="screen-chip is-missing" title="${esc(
+              t("No conectada")
+            )}"><i></i>${esc(t("No conectada"))}</span>`;
+      })
+      .join("");
+    const backendChips = (profile.backends ?? [])
+      .map(
+        (code) =>
+          `<span class="backend-chip ${
+            code === data.backend ? "is-current" : ""
+          }">${esc(monitorBackendLabel(code))}</span>`
+      )
+      .join("");
+    const applying = busy === `apply:${profile.id}`;
+    const applyDisabled = isActive || Boolean(busy);
+    const cardBusy = Boolean(busy);
+    return `
+      <article class="monitor-profile-card ${isActive ? "is-active" : ""} ${
+        hidden ? "is-hidden" : ""
+      }">
+        <div class="monitor-profile-top">
+          <span class="monitor-profile-icon">▣</span>
+          <div class="monitor-profile-heading">
+            <h4>${esc(profile.name)}</h4>
+            <p>${esc(monitorScreenCount(profile.screens.length))}${
+              missing > 0
+                ? ` · ${esc(monitorMissingCountText(missing))}`
+                : ""
+            }</p>
+          </div>
+          ${
+            isActive
+              ? `<span class="monitor-active-badge"><i></i>${esc(t("Activo"))}</span>`
+              : ""
+          }
+          ${
+            hidden
+              ? `<span class="monitor-hidden-badge">${esc(t("Oculto"))}</span>`
+              : ""
+          }
+        </div>
+        <div class="monitor-chips">${chips}</div>
+        <div class="monitor-backends" title="${esc(t("Disponible en"))}">${backendChips}</div>
+        <div class="monitor-profile-actions">
+          <button class="btn" data-monitor-action="apply" data-monitor-id="${esc(
+            profile.id
+          )}"${applyDisabled ? " disabled" : ""}${
+            hidden
+              ? ` title="${esc(
+                  t(
+                    "No está habilitado para este escritorio. Al aplicarlo aquí también se habilitará para este entorno."
+                  )
+                )}"`
+              : ""
+          }>
+            ${applying ? "…" : isActive ? esc(t("Aplicado")) : esc(t("Aplicar"))}
+          </button>
+          <button class="btn ghost" data-monitor-action="edit" data-monitor-id="${esc(
+            profile.id
+          )}"${cardBusy ? " disabled" : ""}>${esc(t("Editar"))}</button>
+          <button class="btn ghost danger" data-monitor-action="delete" data-monitor-id="${esc(
+            profile.id
+          )}"${cardBusy ? " disabled" : ""}>${esc(t("Borrar"))}</button>
+        </div>
+      </article>`;
+  };
+
+  const sections = [];
+  if (profiles.length) {
+    const cards = [...profiles].sort(compareProfiles).map((profile) => renderCard(profile, false)).join("");
+    sections.push(`
+      <section class="monitor-profiles-section">
+        <div class="monitor-profiles-head">
+          <h3>${esc(t("Tus perfiles"))}</h3>
+          <span class="monitor-count">${profiles.length}</span>
+        </div>
+        <div class="monitor-profile-grid">${cards}</div>
+      </section>`);
+  }
+  if (monitorUi.hiddenOpen && hiddenProfiles.length) {
+    const hiddenCards = [...hiddenProfiles]
+      .sort(compareProfiles)
+      .map((profile) => renderCard(profile, true))
+      .join("");
+    sections.push(`
+      <section class="monitor-profiles-section hidden-profiles-section">
+        <div class="monitor-profiles-head">
+          <h3>${esc(t("Perfiles ocultos"))}</h3>
+          <span class="monitor-count">${hiddenProfiles.length}</span>
+        </div>
+        <p class="monitor-section-hint">${esc(
+          t(
+            "No están habilitados para este escritorio. Al aplicarlos aquí también se habilitarán para este entorno."
+          )
+        )}</p>
+        <div class="monitor-profile-grid">${hiddenCards}</div>
+      </section>`);
+  }
+  container.innerHTML = sections.join("");
+}
+
+async function refreshMonitors() {
+  if (!invoke) return;
+  try {
+    state.monitor = await call("monitor_state");
+    renderMonitors();
+  } catch (error) {
+    fail(error);
+  }
+}
+
+function toggleMonitorSelection(uuid) {
+  const dialog = monitorUi.dialog;
+  if (!dialog || dialog.saving) return;
+  if (dialog.selected.has(uuid)) dialog.selected.delete(uuid);
+  else dialog.selected.add(uuid);
+  dialog.error = null;
+  renderMonitorDialog();
+}
+
+function toggleMonitorBackend(code) {
+  const dialog = monitorUi.dialog;
+  if (!dialog || dialog.saving) return;
+  if (dialog.backends.has(code)) dialog.backends.delete(code);
+  else dialog.backends.add(code);
+  dialog.error = null;
+  renderMonitorDialog();
+}
+
+function openMonitorDialog(mode, profile = null) {
+  if (!state.monitor) return;
+  if (!(state.monitor.screens ?? []).length && mode === "create") {
+    toast(t("No hay pantallas conectadas que mostrar."), "error");
+    return;
+  }
+  const selected = new Set(
+    mode === "edit" && profile
+      ? profile.screens
+      : (state.monitor.screens ?? []).map((screen) => screen.uuid)
+  );
+  const currentBackend = state.monitor.backend;
+  const backends = new Set(
+    mode === "edit" && profile
+      ? profile.backends ?? []
+      : MONITOR_BACKENDS.includes(currentBackend)
+        ? [currentBackend]
+        : MONITOR_BACKENDS
+  );
+  monitorUi.dialog = {
+    mode,
+    profile,
+    name: profile?.name ?? "",
+    selected,
+    backends,
+    error: null,
+    saving: false,
+  };
+  const dialog = $("#monitor-dialog");
+  translateDom(dialog);
+  if (!dialog.open) dialog.showModal();
+  renderMonitorDialog();
+  window.setTimeout(() => {
+    const input = $("#monitor-dialog-name");
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, 80);
+}
+
+function closeMonitorDialog() {
+  const dialog = $("#monitor-dialog");
+  monitorUi.dialog = null;
+  if (dialog?.open) dialog.close();
+}
+
+function renderMonitorDialog() {
+  const dialogState = monitorUi.dialog;
+  if (!dialogState || !state.monitor) return;
+  const data = state.monitor;
+  const screens = data.screens ?? [];
+  const isEdit = dialogState.mode === "edit";
+  const connected = new Set(screens.map((screen) => screen.uuid));
+  const missing =
+    isEdit && dialogState.profile
+      ? dialogState.profile.screens.filter((uuid) => !connected.has(uuid)).length
+      : 0;
+  const selectedVisible = screens.filter((screen) =>
+    dialogState.selected.has(screen.uuid)
+  ).length;
+
+  $("#monitor-dialog-title").textContent = isEdit
+    ? t("Editar perfil")
+    : t("Nuevo perfil");
+  $("#monitor-dialog-subtitle").textContent = `${t(
+    "Elige las pantallas que quieres encender"
+  )}. ${t("Pulsa una pantalla del mapa para incluirla o quitarla.")}`;
+
+  const rows = screens
+    .map((screen) => {
+      const isSelected = dialogState.selected.has(screen.uuid);
+      return `
+        <button type="button" class="screen-list-row ${
+          isSelected ? "is-selected" : ""
+        }" data-monitor-toggle="${esc(screen.uuid)}" aria-pressed="${isSelected}">
+          <span class="screen-list-number">${screen.number ?? "?"}</span>
+          <span class="screen-list-info">
+            <strong>${esc(screen.name)}</strong>
+            <span>${screen.width} × ${screen.height} · ${esc(
+              monitorStateLabel(screen.enabled)
+            )}</span>
+          </span>
+          <span class="screen-checkbox ${isSelected ? "is-on" : ""}">${
+            isSelected ? "✓" : ""
+          }</span>
+        </button>`;
+    })
+    .join("");
+
+  const backendOptions = MONITOR_BACKENDS.map((code) => {
+    const checked = dialogState.backends.has(code);
+    return `
+      <button type="button" class="backend-option ${checked ? "is-on" : ""}"
+        data-monitor-backend="${code}" aria-pressed="${checked}">
+        <span class="screen-checkbox ${checked ? "is-on" : ""}">${
+          checked ? "✓" : ""
+        }</span>
+        <span>${esc(monitorBackendLabel(code))}</span>
+      </button>`;
+  }).join("");
+
+  const body = $("#monitor-dialog-body");
+  body.innerHTML = `
+    <label class="monitor-field">
+      <span>${esc(t("Nombre del perfil"))}</span>
+      <input id="monitor-dialog-name" type="text" maxlength="64" required
+        value="${esc(dialogState.name)}"
+        placeholder="${esc(t("p. ej. Trabajo, Cine, Solo la tele…"))}" />
+    </label>
+    <div class="monitor-backend-block">
+      <span class="monitor-backend-label">${esc(t("Entornos compatibles"))}</span>
+      <div class="backend-grid" role="group" aria-label="${esc(
+        t("Entornos compatibles")
+      )}">${backendOptions}</div>
+      <p class="monitor-field-hint">${esc(
+        t("Marca en qué escritorios quieres que aparezca este perfil.")
+      )}</p>
+    </div>
+    <div class="monitor-map-heading">
+      <div>
+        <h4>${esc(t("Elige las pantallas que quieres encender"))}</h4>
+        <p>${esc(t("Pulsa una pantalla del mapa para incluirla o quitarla."))}</p>
+      </div>
+      <span class="monitor-selection-pill">
+        <strong>${selectedVisible}</strong>/${screens.length} ${esc(t("seleccionadas"))}
+      </span>
+    </div>
+    <div class="screen-map" id="monitor-dialog-map"></div>
+    ${
+      missing > 0
+        ? `<p class="monitor-inline-note">${esc(monitorKeepDisconnected(missing))}</p>`
+        : ""
+    }
+    <div class="monitor-selection-list">${rows}</div>
+    ${
+      dialogState.error
+        ? `<div class="monitor-form-error">${esc(dialogState.error)}</div>`
+        : ""
+    }`;
+
+  paintMonitorMap($("#monitor-dialog-map"), screens, {
+    selected: dialogState.selected,
+    interactive: true,
+    onToggle: toggleMonitorSelection,
+  });
+
+  const input = $("#monitor-dialog-name");
+  if (input) {
+    input.addEventListener("input", () => {
+      dialogState.name = input.value;
+      dialogState.error = null;
+      updateMonitorDialogSubmit();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        saveMonitorDialog();
+      }
+    });
+  }
+  body.querySelectorAll("[data-monitor-toggle]").forEach((row) => {
+    row.addEventListener("click", () => toggleMonitorSelection(row.dataset.monitorToggle));
+  });
+  body.querySelectorAll("[data-monitor-backend]").forEach((button) => {
+    button.addEventListener("click", () =>
+      toggleMonitorBackend(button.dataset.monitorBackend)
+    );
+  });
+
+  const actions = $("#monitor-dialog-actions");
+  const invalid =
+    !dialogState.name.trim() ||
+    dialogState.selected.size === 0 ||
+    dialogState.backends.size === 0;
+  actions.innerHTML = `
+    <button class="btn ghost" id="monitor-dialog-cancel"${
+      dialogState.saving ? " disabled" : ""
+    }>${esc(t("Cancelar"))}</button>
+    <button class="btn" id="monitor-dialog-save"${
+      invalid || dialogState.saving ? " disabled" : ""
+    }>${
+      dialogState.saving
+        ? "…"
+        : esc(isEdit ? t("Guardar perfil") : t("Crear perfil"))
+    }</button>`;
+  $("#monitor-dialog-cancel")?.addEventListener("click", closeMonitorDialog);
+  $("#monitor-dialog-save")?.addEventListener("click", saveMonitorDialog);
+}
+
+function updateMonitorDialogSubmit() {
+  const dialogState = monitorUi.dialog;
+  const button = $("#monitor-dialog-save");
+  if (!dialogState || !button) return;
+  const invalid =
+    !dialogState.name.trim() ||
+    dialogState.selected.size === 0 ||
+    dialogState.backends.size === 0;
+  button.disabled = invalid || dialogState.saving;
+}
+
+async function saveMonitorDialog() {
+  const dialogState = monitorUi.dialog;
+  if (!dialogState || dialogState.saving) return;
+  const name = dialogState.name.trim();
+  const screens = [...dialogState.selected];
+  const backends = MONITOR_BACKENDS.filter((code) =>
+    dialogState.backends.has(code)
+  );
+  if (!name || !screens.length || !backends.length) return;
+  dialogState.saving = true;
+  dialogState.error = null;
+  renderMonitorDialog();
+  const isEdit = dialogState.mode === "edit";
+  try {
+    const result = await call("monitor_save_profile", {
+      profile: {
+        id: dialogState.profile?.id ?? null,
+        name,
+        screens,
+        backends,
+      },
+    });
+    state.monitor = result;
+    closeMonitorDialog();
+    renderMonitors();
+    toast(
+      tf(isEdit ? "Perfil actualizado: {0}" : "Perfil creado: {0}", name),
+      "ok"
+    );
+  } catch (error) {
+    dialogState.saving = false;
+    dialogState.error =
+      typeof error === "string" ? error : error?.message ?? String(error);
+    renderMonitorDialog();
+  }
+}
+
+async function applyMonitorProfile(profile) {
+  if (monitorUi.busy) return;
+  monitorUi.busy = `apply:${profile.id}`;
+  renderMonitors();
+  try {
+    const result = await call("monitor_apply_profile", { id: profile.id });
+    state.monitor = result;
+    toast(tf("Perfil aplicado: {0}", profile.name), "ok");
+  } catch (error) {
+    fail(error);
+  } finally {
+    monitorUi.busy = null;
+    renderMonitors();
+  }
+}
+
+function confirmMonitorDelete(profile) {
+  openModal({
+    title: t("¿Borrar el perfil?"),
+    text: tf("«{0}» se eliminará de forma permanente.", profile.name),
+    actions: [
+      { label: t("Cancelar"), onClick: () => $("#modal").close() },
+      {
+        label: t("Sí, borrar"),
+        onClick: () => {
+          $("#modal").close();
+          deleteMonitorProfile(profile);
+        },
+      },
+    ],
+  });
+}
+
+async function deleteMonitorProfile(profile) {
+  if (monitorUi.busy) return;
+  monitorUi.busy = "delete";
+  renderMonitors();
+  try {
+    const result = await call("monitor_delete_profile", { id: profile.id });
+    state.monitor = result;
+    toast(tf("Perfil borrado: {0}", profile.name), "ok");
+  } catch (error) {
+    fail(error);
+  } finally {
+    monitorUi.busy = null;
+    renderMonitors();
+  }
+}
+
+function confirmMonitorRenumber() {
+  openModal({
+    title: t("¿Reasignar la numeración?"),
+    text: t(
+      "Los números se asignarán de nuevo por posición. Tus perfiles no cambian, porque se guardan por monitor."
+    ),
+    actions: [
+      { label: t("Cancelar"), onClick: () => $("#modal").close() },
+      {
+        label: t("Reasignar"),
+        onClick: () => {
+          $("#modal").close();
+          renumberMonitors();
+        },
+      },
+    ],
+  });
+}
+
+async function renumberMonitors() {
+  try {
+    state.monitor = await call("monitor_renumber");
+    renderMonitors();
+    toast(t("Numeración recalculada"), "ok");
+  } catch (error) {
+    fail(error);
+  }
+}
+
+$("#btn-monitor-hidden")?.addEventListener("click", () => {
+  monitorUi.hiddenOpen = !monitorUi.hiddenOpen;
+  renderMonitors();
+});
+$("#opt-share-last-profile")?.addEventListener("change", async (event) => {
+  const enabled = event.currentTarget.checked;
+  try {
+    const payload = await call("set_config", {
+      key: "monitors.share_last_profile",
+      value: enabled ? "true" : "false",
+    });
+    state.config = payload.config;
+    await refreshMonitors();
+    toast(
+      t(
+        enabled
+          ? "Último perfil compartido entre entornos"
+          : "Último perfil separado por entorno"
+      ),
+      "ok"
+    );
+  } catch (error) {
+    event.currentTarget.checked = !enabled;
+    fail(error);
+  }
+});
+$("#btn-monitor-refresh")?.addEventListener("click", () => refreshMonitors());
+$("#btn-monitor-new")?.addEventListener("click", () => openMonitorDialog("create"));
+$("#btn-monitor-first")?.addEventListener("click", () => openMonitorDialog("create"));
+$("#btn-monitor-toggle")?.addEventListener("click", () => {
+  monitorUi.mapOpen = !monitorUi.mapOpen;
+  try {
+    localStorage.setItem("etol.monitors.mapOpen", monitorUi.mapOpen ? "1" : "0");
+  } catch (_) {
+    // sin almacenamiento local: solo afecta a esta sesion
+  }
+  renderMonitors();
+});
+$("#monitor-profiles")?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-monitor-action]");
+  if (!button || button.disabled) return;
+  const allProfiles = [
+    ...(state.monitor?.profiles ?? []),
+    ...(state.monitor?.hidden_profiles ?? []),
+  ];
+  const profile = allProfiles.find(
+    (item) => item.id === button.dataset.monitorId
+  );
+  if (!profile) return;
+  if (button.dataset.monitorAction === "apply") applyMonitorProfile(profile);
+  else if (button.dataset.monitorAction === "edit") {
+    openMonitorDialog("edit", profile);
+  } else if (button.dataset.monitorAction === "delete") {
+    confirmMonitorDelete(profile);
+  }
+});
+
+$("#monitor-dialog-close")?.addEventListener("click", closeMonitorDialog);
+$("#monitor-dialog")?.addEventListener("click", (event) => {
+  if (event.target === $("#monitor-dialog")) closeMonitorDialog();
+});
+$("#monitor-dialog")?.addEventListener("close", () => {
+  if (!monitorUi.dialog?.saving) monitorUi.dialog = null;
+});
+
+$("#btn-monitor-renumber")?.addEventListener("click", confirmMonitorRenumber);
+$("#btn-monitor-reconfigure")?.addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  busy(button, true);
+  try {
+    state.monitor = await call("monitor_reconfigure");
+    renderMonitors();
+    toast(t("Pantallas reconfiguradas"), "ok");
+  } catch (error) {
+    fail(error);
+  } finally {
+    busy(button, false);
+  }
+});
+$("#btn-monitor-settings")?.addEventListener("click", async () => {
+  try {
+    await call("open_monitor_settings");
+  } catch (error) {
+    fail(error);
+  }
+});
+
+let monitorResizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(monitorResizeTimer);
+  monitorResizeTimer = setTimeout(() => {
+    if (state.monitor) renderMonitors();
+    if (monitorUi.dialog) renderMonitorDialog();
+  }, 120);
+});
+
+const listenTauri = window.__TAURI__?.event?.listen;
+if (listenTauri) {
+  listenTauri("monitors-changed", () => refreshMonitors());
+  listenTauri("open-monitors", () => showTab("monitores"));
+}
 
 /* ------------------------------------------- estado de las fichas de apps */
 

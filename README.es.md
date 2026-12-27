@@ -2,7 +2,7 @@
 
 [English](README.md) · **Español** · [Guía de uso](docs/GUIA.md)
 
-[![Versión](https://img.shields.io/badge/versi%C3%B3n-0.6.0-38e1b0)](https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux/releases)
+[![Versión](https://img.shields.io/badge/versi%C3%B3n-0.7.0-38e1b0)](https://github.com/pabeernosmatao/ETOL-Easy-Telemetry-on-Linux/releases)
 [![Licencia](https://img.shields.io/badge/licencia-MIT-4aa8ff)](LICENSE)
 [![Plataforma](https://img.shields.io/badge/plataforma-Linux%20x86__64-8ea3b9)](#requisitos)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24c8db)](https://tauri.app)
@@ -39,7 +39,10 @@ ETOL detecta tus juegos, prepara SimHub (y CrewChief) y lo lanza todo con un cli
   botella de ETOL.
 - **Fanatec CSL DD** configuración nativa opcional: lee y escribe el menú de
   tuning que expone `hid-fanatecff` (sin Wine, sin app oficial y sin firmware),
-  con un perfil por juego instalado que se carga al arrancar el juego.
+  con una ficha **SET activo (en vivo)** que refleja el volante y aplica los
+  cambios al momento, perfiles por juego que se aplican en vivo y al arrancar
+  el simulador, botones para cargar/copiar el perfil y deslizadores que también
+  responden a la rueda del ratón en pasos de 5.
 - **Sistemas Atomic (Bazzite)**: soporte estable (ya no está en beta). Detecta
   `rpm-ostree`, usa Bottles como Flatpak de sistema, normaliza las rutas
   `/var/home` y adapta los arreglos de USB/DC Pedals al diseño Atomic.
@@ -48,10 +51,23 @@ ETOL detecta tus juegos, prepara SimHub (y CrewChief) y lo lanza todo con un cli
 - **Arranque con el sistema**: **Opciones → Arrancar con el sistema** crea la
   entrada XDG y abre ETOL en la bandeja al iniciar sesión, sin ventana.
 - **Dashboards de SimHub sobre el juego** en KDE/KWin y Hyprland, con o sin gamescope.
+- **Monitores (Screens)**: pestaña propia con perfiles de pantallas que encienden
+  y apagan monitores en KDE Plasma, Hyprland, GNOME y niri. Muestra la
+  distribución real, permite crear perfiles ilimitados y asignarlos a varios
+  entornos (los no habilitados aparecen como ocultos y se habilitan al
+  aplicarlos), cambiar entre ellos desde la bandeja y añade **Opciones →
+  Monitores** (último perfil compartido entre entornos, reconfigurar, reasignar
+  numeración y abrir los ajustes del escritorio). Al iniciar con el sistema se
+  restaura el último perfil aplicado.
 - **Reglas de ventanas para simuladores (beta)**: asistente junto a
-  **Configuración de pantallas** para colocar cualquier simulador en los
-  monitores elegidos en Hyprland o KDE/KWin. El overlay de dashboards no está en
-  beta.
+  **Parámetros Steam** para colocar cualquier simulador en los
+  monitores elegidos en Hyprland o KDE/KWin, o quitarle el borde y las esquinas
+  redondeadas en niri (sin geometría multi-monitor; la barra superior se
+  configura en el shell). En niri, KDE Plasma y Hyprland, si el perfil de
+  monitores deja algún monitor libre, SimHub y CrewChief se abren en él. En KDE
+  y Hyprland los dashboards sobre el juego son estables; en **niri** los
+  dashboards y overlays sobre el juego son **beta/experimental** (los overlays
+  pueden no mostrarse y SimHub puede dar problemas al cerrar).
 - Fichas desplegables que recuerdan su estado; interfaz en **español, catalán e
   inglés**.
 
@@ -110,7 +126,7 @@ pulsa «Siguiente» un par de veces; todo lo demás es automático.
 |---|---|---|---|
 | **HF8 / ForceFeel** | pad háptico | USB `04d8:ee96` | lo detecta, enlaza su puerto COM dentro de la botella de Bottles y escribe las claves de Windows que necesita SimHub |
 | **DC Pedals (DC2/DC3)** | pedales | USB HID `0444:20DC` | instala la utilidad oficial de calibración de DC Simracing, prepara la regla udev y corrige el camino HID de Wine. La utilidad solo escribe en los pedales al pulsar **Enviar configuración** |
-| **Fanatec CSL DD** | base | USB HID `0eb7:0020` | tuning nativo con `hid-fanatecff` (fanatec-dkms): perfiles por juego, deslizables en Aplicaciones e interruptor en Dispositivos. Sin firmware |
+| **Fanatec CSL DD** | base | USB HID `0eb7:0020` | tuning nativo con `hid-fanatecff` (fanatec-dkms): perfiles por juego, SET activo en vivo, deslizables con rueda del ratón (pasos de 5) e interruptor en Dispositivos. Sin firmware |
 
 Otras bases Fanatec compatibles con `hid-fanatecff` usan la misma ficha. DC
 Pedals y Fanatec son opcionales y están desactivados hasta que los actives.
@@ -122,16 +138,17 @@ Pedals y Fanatec son opcionales y están desactivados hasta que los actives.
 3. **Jugar.** Abre el simulador y pulsa **Lanzar**, o deja que la vigilancia
    automática lo haga al detectarlo.
 4. **Hardware (opcional).** Activa DC Pedals y Fanatec en **Dispositivos** y
-   prepara su acceso. Para Fanatec, edita un perfil por juego en
-   **Aplicaciones → Fanatec CSL DD**; ETOL lo aplica al arrancar el juego.
+   prepara su acceso. Para Fanatec, usa **SET activo (en vivo)** o edita el
+   perfil de cada juego en **Aplicaciones → Fanatec CSL DD**: los cambios se
+   aplican al momento y el perfil se carga también al arrancar el juego.
 
 ## Instalación
 
 Descarga el AppImage de la última release y dale permisos:
 
 ```bash
-chmod +x ETOL-0.6.0-linux-x86_64-portable.AppImage
-./ETOL-0.6.0-linux-x86_64-portable.AppImage
+chmod +x ETOL-0.7.0-linux-x86_64-portable.AppImage
+./ETOL-0.7.0-linux-x86_64-portable.AppImage
 ```
 
 Hay dos variantes. Las dos son **x86_64** (`amd64` es solo el nombre que usa
@@ -139,8 +156,8 @@ Debian para la misma arquitectura); la diferencia es si llevan WebKit dentro:
 
 | Variante | Tamaño | WebKit | glibc | Cuándo usarla |
 |---|---|---|---|---|
-| `ETOL-0.6.0-linux-x86_64-portable.AppImage` | ~6 MB | del sistema | 2.39+ | Ubuntu 26.04, Fedora, Arch, CachyOS. Necesita `libwebkit2gtk-4.1` |
-| `ETOL-0.6.0-linux-x86_64-full.AppImage` | ~111 MB | incluido | 2.44+ | Todo dentro; rolling y escritorios actuales |
+| `ETOL-0.7.0-linux-x86_64-portable.AppImage` | ~6 MB | del sistema | 2.39+ | Ubuntu 26.04, Fedora, Arch, CachyOS. Necesita `libwebkit2gtk-4.1` |
+| `ETOL-0.7.0-linux-x86_64-full.AppImage` | ~111 MB | incluido | 2.44+ | Todo dentro; rolling y escritorios actuales |
 
 La variante portable necesita `libwebkit2gtk-4.1` y `libgtk-3`:
 
@@ -153,7 +170,7 @@ sudo pacman -S webkit2gtk-4.1 gtk3                 # Arch/CachyOS
 Sin FUSE2:
 
 ```bash
-./ETOL-0.6.0-linux-x86_64-portable.AppImage --appimage-extract-and-run
+./ETOL-0.7.0-linux-x86_64-portable.AppImage --appimage-extract-and-run
 ```
 
 ## Requisitos
@@ -216,7 +233,7 @@ Todo excepto el overlay y el icono de bandeja funciona en cualquier escritorio:
 | Función | KDE Plasma | Hyprland | GNOME | niri / otros Wayland |
 |---|---|---|---|---|
 | App, detección, puentes, SimHub/CrewChief | Sí | Sí | Sí | Sí |
-| Dashboards sobre el juego | **Sí** (regla de KWin, sin gamescope) | **Sí** (reglas de Hyprland) | No | No |
+| Dashboards sobre el juego | **Sí** (regla de KWin, sin gamescope) | **Sí** (reglas de Hyprland) | No | **Beta/experimental** (sin overlay) |
 | Icono de bandeja | Nativo | Con una barra que tenga bandeja | Con la extensión AppIndicator | Con una barra que tenga bandeja |
 | Cerrar a la bandeja | Sí | Con la barra | Con la extensión | Con la barra |
 
@@ -230,9 +247,13 @@ mientras los dashboards quedan siempre por encima del juego. La ventana de LMU s
 tres monitores contiguos o al monitor activo si juegas en una sola pantalla.
 ETOL detecta el escritorio y elige automáticamente las reglas de KWin o de
 Hyprland. Las reglas de ventana para simuladores son una función **en beta**
-(el overlay de dashboards no). GNOME y
-niri no implementan esas reglas, así que allí ETOL ofrece telemetría y apps,
-pero no el overlay.
+(las de dashboards son estables en KDE/KWin y Hyprland). En **niri** el soporte
+de dashboards y overlays sobre el juego es **beta/experimental**: los overlays
+pueden no mostrarse y SimHub puede dar problemas al cerrar; el resto de reglas
+de niri quitan borde y esquinas redondeadas y evitan la pantalla completa, pero
+no abarcan varios monitores, y la barra superior se oculta desde el shell.
+GNOME no implementa esas reglas; allí ETOL ofrece telemetría y apps, pero no el
+overlay.
 
 ## Documentación
 

@@ -167,8 +167,15 @@ pub fn available() -> bool {
         .unwrap_or(false)
 }
 
-fn reconfigure() -> Result<()> {
+pub fn reconfigure() -> Result<()> {
     qdbus(&["org.kde.KWin", "/KWin", "reconfigure"]).map(|_| ())
+}
+
+/// Nombre de la salida activa de KWin, si hay una sesion viva.
+pub fn active_output_name() -> Option<String> {
+    let raw = qdbus(&["org.kde.KWin", "/KWin", "activeOutputName"]).ok()?;
+    let name = raw.trim().trim_matches('"').trim().to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 fn ensure_order() -> Result<()> {
@@ -187,7 +194,20 @@ fn ensure_order() -> Result<()> {
     kwrite("General", "Order", &value)
 }
 
-/// Crea la regla si falta y asegura sus valores. No toca `enabled`.
+/// KWin lee el interruptor de una regla con la clave `Enabled` (mayuscula).
+/// Versiones anteriores de ETOL escribian `enabled`, que KWin ignora y deja la
+/// regla activa por defecto; se borra esa clave heredada al tocar la regla.
+pub const ENABLED_KEY: &str = "Enabled";
+pub const LEGACY_ENABLED_KEY: &str = "enabled";
+
+/// Borra la clave `enabled` heredada si existe.
+pub fn remove_legacy_enabled(group: &str) {
+    if kread(group, LEGACY_ENABLED_KEY).is_some() {
+        let _ = delete_value("kwinrulesrc", group, LEGACY_ENABLED_KEY);
+    }
+}
+
+/// Crea la regla si falta y asegura sus valores. No toca `Enabled`.
 pub fn ensure_rule() -> Result<()> {
     if !available() {
         return Ok(());
@@ -200,9 +220,10 @@ pub fn ensure_rule() -> Result<()> {
     kwrite(RULE_ID, "wmclass", WINDOW_CLASS_REGEX)?;
     kwrite(RULE_ID, "wmclassmatch", "3")?;
     kwrite(RULE_ID, "wmclasscomplete", "false")?;
-    if kread(RULE_ID, "enabled").is_none() {
-        kwrite(RULE_ID, "enabled", "false")?;
+    if kread(RULE_ID, ENABLED_KEY).is_none() {
+        kwrite(RULE_ID, ENABLED_KEY, "false")?;
     }
+    remove_legacy_enabled(RULE_ID);
     ensure_order()
 }
 
@@ -212,7 +233,7 @@ pub fn set_enabled(enabled: bool) -> Result<()> {
         bail!("no hay una sesion KWin disponible");
     }
     ensure_rule()?;
-    kwrite(RULE_ID, "enabled", if enabled { "true" } else { "false" })?;
+    kwrite(RULE_ID, ENABLED_KEY, if enabled { "true" } else { "false" })?;
     reconfigure()
 }
 
@@ -233,12 +254,12 @@ pub fn status() -> Status {
     if !available() {
         return Status::Unavailable;
     }
-    // Una regla sin clave `enabled` esta activa por defecto en KWin.
+    // Una regla sin clave `Enabled` esta activa por defecto en KWin.
     let exists = kread(RULE_ID, "Description").is_some() || kread(RULE_ID, "layer").is_some();
     if !exists {
         return Status::Missing;
     }
-    match kread(RULE_ID, "enabled").as_deref() {
+    match kread(RULE_ID, ENABLED_KEY).as_deref() {
         Some("false") => Status::Disabled,
         _ => Status::Enabled,
     }

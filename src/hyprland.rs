@@ -94,7 +94,7 @@ fn fragment_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(FRAGMENT_NAME))
 }
 
-fn eval(code: &str) -> Result<()> {
+pub(crate) fn eval(code: &str) -> Result<()> {
     let tool = hyprctl().context("no se encontro hyprctl")?;
     let output = Command::new(tool)
         .args(["eval", code])
@@ -397,6 +397,10 @@ hl.window_rule({{
     }},
     float = true,
     pin = true,
+    no_blur = true,
+    no_shadow = true,
+    border_size = 0,
+    rounding = 0,
 }})
 
 local custom_games = _etol_custom_rules or {{}}
@@ -436,11 +440,20 @@ local function set_float(w)
     end
 end
 
+local function set_dashboard_props(w)
+    local addr = window_addr(w)
+    hl.dispatch(hl.dsp.window.set_prop({{ window = addr, prop = "no_blur", value = "1" }}))
+    hl.dispatch(hl.dsp.window.set_prop({{ window = addr, prop = "no_shadow", value = "1" }}))
+    hl.dispatch(hl.dsp.window.set_prop({{ window = addr, prop = "border_size", value = "0" }}))
+    hl.dispatch(hl.dsp.window.set_prop({{ window = addr, prop = "rounding", value = "0" }}))
+end
+
 local function ensure_dashboard(w)
     set_float(w)
     if not w.pinned then
         hl.dispatch(hl.dsp.window.pin({{ window = window_addr(w), action = "enable" }}))
     end
+    set_dashboard_props(w)
     raise_window(w)
 end
 
@@ -654,6 +667,12 @@ mod tests {
         assert!(text.contains("etol-game-lmu"));
         assert!(text.contains("lmu_geometry"));
         assert!(text.contains("pin = true"));
+        assert!(text.contains("no_blur = true"));
+        assert!(text.contains("no_shadow = true"));
+        assert!(text.contains("border_size = 0"));
+        assert!(text.contains("rounding = 0"));
+        assert!(text.contains("set_dashboard_props"));
+        assert!(text.contains("hl.dsp.window.set_prop"));
         assert!(text.contains("hl.on(\"window.active\""));
         assert!(text.contains("_etol_reveal_apps"));
         assert!(!text.contains("special:etol"));

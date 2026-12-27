@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 pub const VENDOR_ID: u32 = 0x0eb7;
 const TUNING_DIR: &str = "/sys/class/ftec_tuning";
@@ -403,9 +404,39 @@ fn checked(key: &str, value: i64) -> Result<&'static Attr> {
     Ok(attr)
 }
 
+/// Tiempo para que el volante procese un cambio y devuelva su reporte.
+///
+/// `hid-fanatecff` reutiliza el ultimo reporte del dispositivo como buffer de
+/// escritura. Si se escriben varios ajustes seguidos, el reporte del primero
+/// llega cuando ya se ha preparado el segundo y pisa el valor nuevo. Esperar
+/// un poco entre escrituras y comprobar el valor evita perder cambios.
+const WRITE_SETTLE: Duration = Duration::from_millis(25);
+
+/// Valor que el driver devuelve al leer tras aplicar `value`.
+fn expected_readback(key: &str, value: i64) -> i64 {
+    match key {
+        // El driver redondea estos ajustes a multiplos de 10.
+        "SEN" | "SHO" | "FOR" | "SPR" | "DPR" | "brF" | "FEI" => 10 * (value / 10),
+        _ => value,
+    }
+}
+
 fn write_setting(dir: &Path, key: &str, value: i64) -> Result<()> {
-    fs::write(dir.join(key), format!("{value}\n"))
-        .with_context(|| format!("no se pudo aplicar {key}"))
+    let expected = expected_readback(key, value);
+    for attempt in 0..3 {
+        fs::write(dir.join(key), format!("{value}\n"))
+            .with_context(|| format!("no se pudo aplicar {key}"))?;
+        std::thread::sleep(WRITE_SETTLE);
+        if read_i64(dir, key) == Some(expected) {
+            return Ok(());
+        }
+        if attempt < 2 {
+            std::thread::sleep(WRITE_SETTLE);
+        }
+    }
+    // La escritura llego al driver; si el volante redondea de otra forma o
+    // ignora un valor concreto, se conserva el comportamiento anterior.
+    Ok(())
 }
 
 fn current_values() -> BTreeMap<String, i64> {
@@ -744,6 +775,15 @@ mod tests {
             .status()
             .expect("sh");
         assert!(status.success());
+    }
+
+    #[test]
+    fn expected_readback_matches_driver_rounding() {
+        assert_eq!(expected_readback("FF", 17), 17);
+        assert_eq!(expected_readback("SEN", 900), 900);
+        assert_eq!(expected_readback("FOR", 113), 110);
+        assert_eq!(expected_readback("SHO", 100), 100);
+        assert_eq!(expected_readback("advanced_mode", 1), 1);
     }
 
     #[test]

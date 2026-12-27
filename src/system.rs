@@ -165,7 +165,7 @@ pub fn detect() -> SystemInfo {
     };
 
     let env = |key: &str| std::env::var(key).ok();
-    let (desktop, desktop_name) = desktop_from_env(&env);
+    let (desktop, desktop_name) = desktop_with_fallback(&env);
     let session = session_from_env(&env);
 
     SystemInfo {
@@ -187,6 +187,32 @@ pub fn detect() -> SystemInfo {
     }
 }
 
+/// Codigo del escritorio activo (`kde`, `hyprland`, `gnome`, `niri`, ...).
+pub fn desktop_code() -> String {
+    let env = |key: &str| std::env::var(key).ok();
+    desktop_with_fallback(&env).0
+}
+
+/// Detecta por variables de entorno y, si la sesion no las anuncia, por las
+/// herramientas instaladas (misma prioridad que OnOffScreens).
+fn desktop_with_fallback(get: &impl Fn(&str) -> Option<String>) -> (String, String) {
+    let detected = desktop_from_env(get);
+    if detected.0 != "unknown" {
+        return detected;
+    }
+    if crate::util::which("kscreen-doctor").is_some() {
+        ("kde".into(), "KDE Plasma".into())
+    } else if crate::util::which("hyprctl").is_some() {
+        ("hyprland".into(), "Hyprland".into())
+    } else if crate::util::which("gnome-shell").is_some() {
+        ("gnome".into(), "GNOME".into())
+    } else if crate::util::which("niri").is_some() {
+        ("niri".into(), "niri".into())
+    } else {
+        detected
+    }
+}
+
 /// Identifica el escritorio a partir de las variables de la sesion.
 ///
 /// Las variables pueden venir sin mayusculas consistentes o con varios
@@ -204,12 +230,12 @@ fn desktop_from_env(get: &impl Fn(&str) -> Option<String>) -> (String, String) {
 
     let detected = if !value("HYPRLAND_INSTANCE_SIGNATURE").is_empty() || has("hyprland") {
         ("hyprland", "Hyprland")
+    } else if !value("NIRI_SOCKET").is_empty() || has("niri") {
+        ("niri", "niri")
     } else if value("KDE_FULL_SESSION") == "true" || has("kde") || has("plasma") {
         ("kde", "KDE Plasma")
     } else if has("gnome") || !value("GNOME_DESKTOP_SESSION_ID").is_empty() {
         ("gnome", "GNOME")
-    } else if !value("NIRI_SOCKET").is_empty() || has("niri") {
-        ("niri", "niri")
     } else if !value("SWAYSOCK").is_empty() || has("sway") {
         ("sway", "Sway")
     } else if has("xfce") {
